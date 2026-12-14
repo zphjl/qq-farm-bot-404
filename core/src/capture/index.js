@@ -21,6 +21,8 @@ const { createSessionStore } = require('./session-store');
 const { createMitmProxyManager } = require('./mitm-proxy');
 const { createCaptureApi } = require('./api-server');
 const { createFriendExtractor } = require('./friend-extractor');
+const { createFrameDumper } = require('./frame-dumper');
+const { createLocalProxyManager } = require('./local-proxy');
 
 /** 组合并导出 CA 模块接口（供代理管理器使用） */
 function buildCaModule(ca) {
@@ -48,6 +50,10 @@ function createCaptureCore(options = {}) {
   const rootCa = loadOrCreateRootCa(dataDir);
   const ca = buildCaModule(rootCa);
   const sessionStore = createSessionStore({ config });
+  // 帧落盘：默认开启，目录 <dataDir>/capture/frames/<sessionId>/
+  const frameDumper = createFrameDumper({ dataDir, log });
+  // 本机代理模式（PAC）：只在用户主动开启时才改系统代理
+  const localProxy = createLocalProxyManager({ config, dataDir, log });
 
   let proxyManager = null;
   let cleanupTimer = null;
@@ -55,7 +61,7 @@ function createCaptureCore(options = {}) {
 
   const ready = (async () => {
     const friendExtractor = await createFriendExtractor();
-    proxyManager = createMitmProxyManager({ config, ca, friendExtractor, sessionStore, log });
+    proxyManager = createMitmProxyManager({ config, ca, friendExtractor, sessionStore, frameDumper, log });
     log('info', '好友 GID 提取器就绪（proto 加载完成）');
   })();
   ready.catch((error) => {
@@ -66,6 +72,7 @@ function createCaptureCore(options = {}) {
     config,
     ca,
     sessionStore,
+    localProxy,
     proxyManager: {
       startForSession: (...args) => ready.then(() => proxyManager.startForSession(...args)),
       stopForSession: (...args) => ready.then(() => proxyManager.stopForSession(...args)),
@@ -87,6 +94,10 @@ function createCaptureCore(options = {}) {
       const session = sessionStore.getSession(id);
       if (session) await proxyManager.stopForSession(session);
     }
+    // 系统代理是全局副作用，停止时必须恢复，否则用户断网后找不到原因
+    await localProxy.disable().catch((error) => {
+      log('warn', `恢复系统代理失败: ${error.message}`);
+    });
     log('info', '抓包服务核心已停止');
   }
 
@@ -97,7 +108,11 @@ function createCaptureCore(options = {}) {
     ready,
     ca,
     sessionStore,
+    frameDumper,
+    localProxy,
     api,
+    // proxyManager 在 ready 之后才赋值，必须用 getter 读取，否则拿到的是创建时的 null
+    get proxyManager() { return proxyManager; },
     handleApiRequest: async (method, path, body, context) => {
       await ready;
       return api.handleApiRequest(method, path, body, context);
@@ -125,6 +140,8 @@ async function startCaptureServer(options = {}) {
     sessionStore: core.sessionStore,
     proxyManager: core.proxyManager,
     ca: core.ca,
+    frameDumper: core.frameDumper,
+    localProxy: core.localProxy,
     log: core.log,
   };
 }

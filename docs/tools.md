@@ -12,8 +12,11 @@
 | `analyze-keepalive-capture.js` | 只输出非敏感的版本、心跳和 Gateway Token 形态统计 |
 | `decode-shop-protocols.js` | 解码神秘商人、商城列表、购买响应及相关通知 |
 | `audit-qingmei-flow.js` | 按时间顺序输出青梅活动抓包的精简审计记录 |
+| `decode-pet-travel.js` | 解析宠物游历 TravelService 帧，输出服务名与方法名及字段结构 |
+| `keepalive-session.js` | 用一次性 Code 建立 25 秒心跳长连接，复用同一会话做 RPC 探测 |
 
-所有命令均在仓库根目录执行。
+所有命令均在仓库根目录执行。完整的抓包步骤、帧落盘机制与坑位清单见
+[抓包工作全流程记录](capture-workflow-20261212.md)。
 
 ## 游戏配置下载
 
@@ -203,5 +206,32 @@ pnpm -C core exec node ../tools/audit-qingmei-flow.js "D:\path\to\captures" "ws_
 ```
 
 脚本按文件顺序输出青梅酿酒和分享流程的关键请求、响应、错误码、活动轮次及未知字段，适合对照一次完整操作链路。
+
+### 宠物游历协议解码
+
+```bash
+node tools/decode-pet-travel.js core/data/capture/frames/pet-travel-01
+node tools/decode-pet-travel.js core/data/capture/frames/pet-travel-01 GetTravelInfo
+```
+
+只读、不联网。输入是抓包服务落盘的 `<序号>.bin` 帧目录，每帧按
+`GateMessage { meta = 1; body = 2 }` 解析，输出全部 `服务.方法` 统计与指定方法的字段结构。
+字段语义见[宠物游历协议](pet-travel-protocol-20261212.md)。
+
+### 保活会话守护
+
+```bash
+node tools/keepalive-session.js --code <Code> --ver 1.18.1.20_20261210
+```
+
+用一次性 Code 建立长连接并维持 25 秒业务心跳，后续 RPC 探测复用这条连接，
+不必反复抓包。对外接口：
+
+- `GET /status`：会话快照（账号、等级、心跳次数、在线时长）；
+- `POST /rpc`：`{service, method, hex}`，返回 `errorCode` / `replyHex`；
+- `POST /shutdown`：结束会话。
+
+会话状态写入 `protocol-captures/session-<account>.json`。注意：Code 一次性且登录后立即作废，
+断线重连只对瞬时断网有效；连续高频 RPC 会挤占心跳通道，单条间隔应 ≥ 1.2 秒、每批 ≤ 40 条。
 
 > 抓包可能包含账号凭据、网关 Token 和游戏数据。分析前应保存副本，输出或提交日志前应先清理敏感信息。

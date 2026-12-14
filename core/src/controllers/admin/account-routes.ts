@@ -213,6 +213,9 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             res.json({
                 ok: true,
                 data,
+                // 本次保存命中的账号 ID（新建或更新都返回）。抓包登录等调用方
+                // 需要它才能把好友 GID 写到正确的账号上。
+                accountId: savedAccountId,
                 duplicateName: saveIntent.duplicateName,
                 // 前端据此提示「这是同一游戏账号，已更新凭据」，不再依赖备注名判断。
                 match: saveIntent.match,

@@ -8,15 +8,34 @@
 
 # 当前状态
 
-- TSDK/ACE 安全链路已升级到 2026-09-24 本机官方展开包中的
-  `v3.9.0.1790160550` WASM（161081 字节，SHA-256
-  `2c9e377ecc9a4fd9019f12191b589d543a60d6654580eb3e237b35f1fa5b1cb7`）。
+- 2026-12-14 已把线上 52 个提交合并进本地 `main`（合并提交 `681ae29`）。
+  线上带来：川蜀纪行协议与宠物旅行（`activity-center/travel.ts` 1791 行 +
+  `travel-auto.ts` 739 行 + 前端 `chuanshu/` 四个 tab）、密友自动化、
+  微信扫码多渠道（appstore/gameassist/qbbrowser/pcmgr 等）、节令答题、
+  好友不偷名单与成熟延迟、土地详情卡片与变异动画、全站设计令牌。
+  客户端版本与 TSDK 已随线上对齐到 `1.18.1.20_20261210` /
+  QQ `v3.9.0.1797075610`、微信 `v3.9.0.1797074874`。
+  本地独有的抓包增强（帧落盘 `frame-dumper.js`、本机 PAC 代理
+  `local-proxy.js`/`system-proxy.js`、管理面板 `capture-routes.ts` 与
+  `CaptureLoginPanel.vue`、`tools/decode-pet-travel.js`、
+  `tools/keepalive-session.js`）已叠加到线上代码之上，线上未触碰
+  `core/src/capture/`，属无冲突增量。
+  本地另一套川蜀实现（`services/activity-center/sichuan.ts`、
+  `sichuan-journey-auto.ts`、`SichuanJourneyActivityPanel.vue`）已被线上
+  `travel.ts` 覆盖，未合入；线上实现是它的超集（活动/游历/明信片/通行证/
+  守护狗全覆盖）。
+  验证：后端 `tsc` 通过、884/884 测试通过；前端 `vue-tsc` 通过、
+  217/217 测试通过、生产构建通过。
+  合并前的本地工作树完整保存在分支 `backup/local-work-20261214`（提交 `38ff71d`）。
+- TSDK/ACE 安全链路当前使用官方 QQ `v3.9.0.1797075610`（161048 字节，
+  SHA-256 `661c420379be59ff9b73602e3451e262b53203505f8be04c3127d363dcc0e68c`），
+  微信 `v3.9.0.1797074874`（160949 字节，SHA-256 `0032b0db…`）。
   静态检查确认 22 个 imports、61 个 exports、17 个 mergewasm 数据段及解密密钥
-  均与现有 Node 宿主兼容；默认运行文件已切换为
-  `tsdk-v3.9.0.1790160550.wasm`，保留旧版本化 WASM 用于回退。
-  登录与心跳请求已按 `1.14.0.4_20260911` 官方抓包逐字节锁定；自定义设备
-  协议仍保留扩展设备字段，受控在线验收待完成。
-  语法检查、定向 ESLint 和 TSDK/网关协议测试通过；完整后端测试 360/360 通过。
+  均与现有 Node 宿主兼容，属同 ABI 换包；默认运行文件已切换为
+  `tsdk.wasm`（副本 `tsdk-v3.9.0.1797075610.wasm`），保留
+  `tsdk-v3.9.0.1796996939.wasm` 等旧版本化 WASM 用于回退。
+  登录与心跳请求的版本号已随包更新；自定义设备协议仍保留扩展设备字段，
+  受控在线验收待完成。
   调用映射和内存所有权见 `core/docs/tsdk-ace-runtime.md`；受控在线 5/30 分钟好友
   操作仍需测试账号实测。
 - WASM 后续更新已标准化：新增 `core/scripts/inspect-tsdk-update.js` 和

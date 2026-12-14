@@ -18,7 +18,9 @@ function changedSourcePaths() {
             && !file.startsWith('web/dist/')
             && !file.startsWith('core/dist/')
             && !file.startsWith('core/tests/')
-            && !file.startsWith('web/tests/'));
+            && !file.startsWith('web/tests/')
+            // progress.md 是跨对话接力摘要，不属于需要测试覆盖的源码或契约文档。
+            && file !== 'progress.md');
 }
 
 function testCorpus() {

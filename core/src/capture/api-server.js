@@ -12,6 +12,9 @@
  * - POST   /api/capture/stop               停止 MITM 代理（按会话）
  * - GET    /api/sessions/:id/state         查询抓包状态（code/好友/代理信息）
  * - DELETE /api/sessions/:id               停止并删除会话
+ * - GET    /api/local-proxy                本机代理（PAC）状态
+ * - POST   /api/local-proxy/enable         启用本机代理（写系统 PAC）
+ * - POST   /api/local-proxy/disable        关闭本机代理并恢复系统代理
  * - GET    /cert/mitmproxy-ca-cert.cer     下载根 CA 证书（DER/.cer）
  * - GET    /api/health                     健康检查
  *
@@ -37,7 +40,7 @@ const { resolveAdvertiseAddresses } = require('./ip-utils');
  *   getCaCertDer: () => Buffer,
  * }}
  */
-function createCaptureApi({ config, ca, sessionStore, proxyManager, log = () => {} } = {}) {
+function createCaptureApi({ config, ca, sessionStore, proxyManager, localProxy = null, log = () => {} } = {}) {
   const startedAt = Date.now();
 
   /** 从路径中提取会话 ID（/api/sessions/<id>/state、/api/sessions/<id>） */
@@ -145,6 +148,25 @@ function createCaptureApi({ config, ca, sessionStore, proxyManager, log = () => 
         return { status: 200, body: { ok: true, data: {} } };
       }
 
+      if (key === 'GET /api/local-proxy') {
+        return {
+          status: 200,
+          body: { ok: true, data: localProxy ? localProxy.snapshot() : { enabled: false, supported: false } },
+        };
+      }
+
+      if (key === 'POST /api/local-proxy/enable') {
+        if (!localProxy) return { status: 400, body: { ok: false, error: '本机代理未启用' } };
+        const result = await localProxy.enable();
+        return { status: 200, body: { ok: true, data: { ...result, state: localProxy.snapshot() } } };
+      }
+
+      if (key === 'POST /api/local-proxy/disable') {
+        if (!localProxy) return { status: 400, body: { ok: false, error: '本机代理未启用' } };
+        const result = await localProxy.disable();
+        return { status: 200, body: { ok: true, data: { ...result, state: localProxy.snapshot() } } };
+      }
+
       if (key === 'GET /api/info') {
         return {
           status: 200,
@@ -224,6 +246,9 @@ function createCaptureApi({ config, ca, sessionStore, proxyManager, log = () => 
   app.get('/api/sessions/:id/state', wrap(req => handleApiRequest('GET', `/api/sessions/${req.params.id}/state`, {}, { sessionId: getSessionIdFromReq(req) })));
   app.delete('/api/sessions/:id', wrap(req => handleApiRequest('DELETE', `/api/sessions/${req.params.id}`, {}, { sessionId: getSessionIdFromReq(req) })));
   app.get('/api/info', wrap(req => handleApiRequest('GET', '/api/info', {}, { sessionId: getSessionIdFromReq(req) })));
+  app.get('/api/local-proxy', wrap(req => handleApiRequest('GET', '/api/local-proxy', {}, { sessionId: getSessionIdFromReq(req) })));
+  app.post('/api/local-proxy/enable', wrap(req => handleApiRequest('POST', '/api/local-proxy/enable', req.body || {}, { sessionId: getSessionIdFromReq(req) })));
+  app.post('/api/local-proxy/disable', wrap(req => handleApiRequest('POST', '/api/local-proxy/disable', req.body || {}, { sessionId: getSessionIdFromReq(req) })));
   app.get('/cert/mitmproxy-ca-cert.cer', wrap(() => ({ status: 200, buffer: getCaCertDer() })));
 
   function start() {

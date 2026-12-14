@@ -10,6 +10,8 @@
  * - CAPTURE_ADVERTISE_IPS   逗号分隔，对外公布的 IP（'auto' 表示自动检测）
  * - CAPTURE_PREFER_ORDER    逗号分隔，排序优先级 tailscale,lan,other
  * - CAPTURE_PORTS           代理端口，如 "18000"（兼容旧范围写法，实际只取首个端口）
+ * - CAPTURE_PAC_PORT        本机 PAC 服务端口（默认 18001）
+ * - CAPTURE_PAC_PATTERNS    本机模式走代理的域名，逗号分隔（默认农场相关域名）
  * - CAPTURE_HOSTS           逗号分隔，需要中间人抓取的域名（支持 *. 通配）
  * - CAPTURE_AUTOSTOP_SEC    代理自动停止秒数
  * - CAPTURE_SESSION_TTL_MS  会话过期时间
@@ -30,6 +32,8 @@ const DEFAULT_CONFIG = Object.freeze({
   preferOrder: ['tailscale', 'lan', 'other'],
   proxyPortFrom: 18000,
   proxyPortTo: 18000,
+  pacPort: 18001,
+  pacPatterns: ['*.nqf.qq.com', 'nqf.qq.com', 'q.qq.com', '*.qzone.qq.com'],
   captureHosts: [
     '*.nqf.qq.com',
     'q.qq.com',
@@ -83,6 +87,8 @@ function applyEnvOverrides(config) {
   if (env.CAPTURE_ADVERTISE_IPS !== undefined) next.advertiseIps = splitList(env.CAPTURE_ADVERTISE_IPS);
   if (env.CAPTURE_PREFER_ORDER !== undefined) next.preferOrder = splitList(env.CAPTURE_PREFER_ORDER);
   if (env.CAPTURE_HOSTS !== undefined) next.captureHosts = splitList(env.CAPTURE_HOSTS);
+  if (env.CAPTURE_PAC_PORT !== undefined) next.pacPort = Number.parseInt(env.CAPTURE_PAC_PORT, 10);
+  if (env.CAPTURE_PAC_PATTERNS !== undefined) next.pacPatterns = splitList(env.CAPTURE_PAC_PATTERNS);
   if (env.CAPTURE_PORTS !== undefined) {
     const range = parsePortRange(env.CAPTURE_PORTS, next.proxyPortFrom, next.proxyPortTo);
     next.proxyPortFrom = range.from;
@@ -110,6 +116,8 @@ function normalizeConfig(raw) {
     advertiseIps: splitList(input.advertiseIps ?? DEFAULT_CONFIG.advertiseIps),
     preferOrder: splitList(input.preferOrder ?? DEFAULT_CONFIG.preferOrder),
     captureHosts: splitList(input.captureHosts ?? DEFAULT_CONFIG.captureHosts),
+    pacPort: Number.parseInt(input.pacPort ?? DEFAULT_CONFIG.pacPort, 10) || DEFAULT_CONFIG.pacPort,
+    pacPatterns: splitList(input.pacPatterns ?? DEFAULT_CONFIG.pacPatterns),
     proxyPortFrom: proxyPort,
     proxyPortTo: proxyPort,
     autoStopSec: Math.max(60, Number.parseInt(input.autoStopSec ?? DEFAULT_CONFIG.autoStopSec, 10) || DEFAULT_CONFIG.autoStopSec),

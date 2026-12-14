@@ -80,7 +80,7 @@ function findHeadEnd(buffer) {
  * @param {Function} deps.log - (level, message, extra)
  */
 function createMitmProxyManager(deps = {}) {
-  const { config, ca, friendExtractor, sessionStore, log = () => {} } = deps;
+  const { config, ca, friendExtractor, sessionStore, frameDumper = null, log = () => {} } = deps;
   const activeServers = new Map(); // sessionId -> { port, servers, stop, autoStopTimer }
 
   async function listenOnConfiguredPort(bindTargets, handler) {
@@ -380,10 +380,13 @@ function createMitmProxyManager(deps = {}) {
         });
       }
 
-      // 升级为 WebSocket 后解析好友 GID
-      if (parsed && parsed.isUpgrade && friendExtractor) {
+      // 升级为 WebSocket 后解析好友 GID（有帧落盘需求时即使提取器缺失也要挂解析器）
+      if (parsed && parsed.isUpgrade && (friendExtractor || frameDumper)) {
         wsParser = new WsFrameParser({
           onMessage: (message) => {
+            // 先落盘再解析：解析器只关心好友 GID，未知协议需要原始帧
+            if (frameDumper) frameDumper.save(session.id, message);
+            if (!friendExtractor) return;
             try {
               const result = friendExtractor.handleMessage(message);
               if (result && result.gids.length > 0) {

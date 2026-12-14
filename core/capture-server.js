@@ -13,7 +13,7 @@ const process = require('node:process');
 const { startCaptureServer } = require('./src/capture/index');
 
 async function main() {
-  const { config, stop, log } = await startCaptureServer();
+  const { config, dataDir, stop, log } = await startCaptureServer();
 
   const advertise = require('./src/capture/ip-utils').resolveAdvertiseAddresses(config);
   log('info', '抓包服务启动完成');
@@ -23,6 +23,8 @@ async function main() {
   log('info', `对外代理地址（手机 Wi-Fi 代理填写）: ${advertise.addresses.length
     ? advertise.addresses.map(item => `${item.address}:<代理端口> (${item.kind})`).join(', ')
     : '未检测到可用地址，请检查 CAPTURE_ADVERTISE_IPS 配置'}`);
+  // 抓到的 WebSocket 帧按会话落盘，抓完直接把该目录交给解码工具
+  log('info', `帧落盘目录: ${require('node:path').join(dataDir, 'capture', 'frames')}\\<会话ID>\\`);
 
   const shutdown = async (signal) => {
     log('info', `收到 ${signal}，正在关闭...`);

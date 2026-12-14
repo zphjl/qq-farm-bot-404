@@ -2,6 +2,7 @@
 import { useEventListener, useIntervalFn } from '@vueuse/core'
 import { computed, reactive, ref, useId, watch } from 'vue'
 import api from '@/api'
+import CaptureLoginPanel from '@/components/account/CaptureLoginPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -25,7 +26,7 @@ const QQ_QR_AUTO_REFRESH_MS = 100_000
 const wxLoginStore = useWxLoginStore()
 const toast = useToastStore()
 
-const activeTab = ref<'wx' | 'qq' | 'manual'>('manual')
+const activeTab = ref<'wx' | 'qq' | 'manual' | 'capture'>('manual')
 const loading = ref(false)
 const wxChecking = ref(false)
 const errorMessage = ref('')
@@ -204,6 +205,41 @@ function onWxChannelChange(value: string | number) {
     void loadWxQRCode()
 }
 
+/**
+ * 抓包登录回调：拿到后端抓到的 Code 后，走与「手动填码」相同的建号接口。
+ * 不在这里重复判重 / 自动启动逻辑，统一由 /api/accounts 处理。
+ */
+async function handleCaptureCommit(payload: { code: string, platform: 'qq' | 'wx', name: string, friendGids: number[] }) {
+  const name = payload.name
+    || (props.editData?.name)
+    || `${payload.platform === 'qq' ? 'QQ' : '微信'}账号${Date.now()}`
+  // addAccount 失败时会把错误写进 errorMessage 并保持弹窗打开；
+  // 此时不能再提示「好友已同步」，也不该继续写 GID。
+  const saved = await addAccount({
+    name,
+    code: payload.code,
+    platform: payload.platform,
+    loginType: 'capture',
+    startAfterSave: true,
+  })
+  if (!saved)
+    return
+  // 好友 GID 属于附加信息：写入失败不影响账号已经建好，只提示一下。
+  // 必须显式带上 x-account-id，否则会写到当前选中的另一个账号上。
+  if (payload.friendGids.length > 0) {
+    try {
+      await api.post('/api/friend-known-gids/batch-add', { gids: payload.friendGids }, {
+        headers: { 'x-account-id': saved.accountId },
+      })
+      toast.info(`已同步 ${payload.friendGids.length} 个好友 GID`)
+    }
+    catch {
+      toast.warning('账号已添加，但好友 GID 同步失败')
+    }
+  }
+}
+
+/** @returns {Promise<{ accountId: string } | null>} 成功返回账号 ID，失败返回 null */
 async function addAccount(data: any) {
   loading.value = true
   errorMessage.value = ''
@@ -217,13 +253,15 @@ async function addAccount(data: any) {
         toast.info('已存在同名备注，已按新账号创建')
       emit('saved')
       close()
+      // 后端会回传本次命中的账号 ID（新建或更新都有），好友 GID 必须写到它上面
+      return { accountId: String(res.data.accountId || res.data.matchedAccountId || '') }
     }
-    else {
-      errorMessage.value = `保存失败: ${res.data.error}`
-    }
+    errorMessage.value = `保存失败: ${res.data.error}`
+    return null
   }
   catch (e: any) {
     errorMessage.value = `保存失败: ${e.response?.data?.error || e.message}`
+    return null
   }
   finally {
     loading.value = false
@@ -397,6 +435,17 @@ useModalFocus(() => props.show, modalSurface, close)
           >
             微信扫码
           </button>
+          <button
+            class="flex-1 py-2 text-center text-sm font-medium transition-colors"
+            :class="activeTab === 'capture' ? 'border-b-2' : 'opacity-60'"
+            :style="{
+              color: activeTab === 'capture' ? 'var(--theme-primary)' : 'var(--theme-text)',
+              borderColor: 'var(--theme-primary)',
+            }"
+            @click="activeTab = 'capture'"
+          >
+            抓包登录
+          </button>
         </div>
 
         <div v-if="activeTab === 'qq'" class="space-y-4">
@@ -538,6 +587,12 @@ useModalFocus(() => props.show, modalSurface, close)
             </BaseButton>
           </div>
         </div>
+
+        <CaptureLoginPanel
+          v-if="activeTab === 'capture'"
+          :default-name="props.editData?.name || ''"
+          @commit="handleCaptureCommit"
+        />
       </div>
     </div>
   </div>
