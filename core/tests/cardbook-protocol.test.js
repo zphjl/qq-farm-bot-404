@@ -100,3 +100,48 @@ test('GetFriendCardCounts 回包（抓包原始 40B）解出 4 个好友，且�
     assert.equal(Number(withCount.counts[0].count), 3);
     assert.equal(Number(withCount.counts[0].valid), 1);
 });
+
+/**
+ * 四川图鉴进度奖励（2026-12-18 第二档抓包 3333.har）：
+ * 进度 12/40 点第 2 档，官方客户端请求体解密后仍是 `08001001`（field1=0、field2=1），
+ * 回包 album.claimed=[1,2]；服务端按账号当前可领进度发放下一档，客户端不传档位序号。
+ */
+test('ClaimBookProgressReward 请求体固定 08001001（2026-12-18 第二档抓包）', async () => {
+    const protobufRoot = new protobuf.Root();
+    await protobufRoot.load(path.join(__dirname, '../src/proto/cardbookpb.proto'), { keepCase: true });
+    const type = protobufRoot.lookupType('gamepb.cardbookpb.ClaimBookProgressRewardRequest');
+
+    const captured = type.decode(hex('08001001'));
+    assert.equal(Number(captured.field_1), 0);
+    assert.equal(Number(captured.field_2), 1);
+
+    // 断言源码按字节拼的顺序是 [0x08, 0x00, 0x10, 0x01]
+    const fs = require('node:fs');
+    const src = fs.readFileSync(path.join(__dirname, '../src/services/activity-center/travel.ts'), 'utf8');
+    assert.match(src, /Buffer\.from\(\[0x08, 0x00, 0x10, 0x01\]\)/,
+        'claimProgressPayload 必须固定发送 08001001，不传档位序号');
+});
+
+test('ClaimBookProgressReward 回包 album.claimed 是档位序号（抓包实测领第一档后为 [1]）', async () => {
+    const protobufRoot = new protobuf.Root();
+    await protobufRoot.load(path.join(__dirname, '../src/proto/cardbookpb.proto'), { keepCase: true });
+    const type = protobufRoot.lookupType('gamepb.cardbookpb.ClaimBookProgressRewardReply');
+    // {items:[{id:1002,count:200,expire:-1}], album:{book:1, claimed:[1]}}
+    const captured = hex('0a1108ea0710c801188092b8c398feffffff0112050801120101');
+    const decoded = type.decode(captured);
+    assert.equal(Number(decoded.album.book), 1);
+    assert.deepEqual((decoded.album.claimed || []).map(Number), [1]);
+    assert.equal(Number(decoded.items[0].id), 1002);
+    assert.equal(Number(decoded.items[0].count), 200);
+});
+
+test('GetCardBook 回包 field 2 = albums，可解析 claimed 已领档位', async () => {
+    const types = await loadTypes();
+    // {1:[{1:1700001,2:1}], 2:[{1:1, 2:[5,10]}]}
+    const bytes = hex('0a0608a1e1671001120608011202050a');
+    const reply = types.bookReply.decode(bytes);
+    assert.equal(reply.cards.length, 1);
+    assert.equal(reply.albums.length, 1);
+    assert.equal(Number(reply.albums[0].book), 1);
+    assert.deepEqual((reply.albums[0].claimed || []).map(Number), [5, 10]);
+});

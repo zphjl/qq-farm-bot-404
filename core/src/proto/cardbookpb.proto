@@ -30,6 +30,14 @@ message GetCardBookRequest {
 message GetCardBookReply {
     // 只下发已拥有的卡；卡册 0 张时回包就是 0 字节（早前的抓包实测）。
     repeated CardBookCard cards = 1;
+    // 图册进度状态：albums[].claimed 是已领取的进度档位门槛（5/10/20/30/40）。
+    // 2026-12-15 抓包与同源客户端 AlbumSnapshot 对齐：field 2 = albums。
+    repeated CardBookAlbum albums = 2;
+}
+
+message CardBookAlbum {
+    int32 book = 1;
+    repeated uint32 claimed = 2;
 }
 
 message CardBookCard {
@@ -153,4 +161,24 @@ message ClearNewCardsRequest {
 
 message ClearNewCardsReply {
     repeated int64 card_ids = 1;
+}
+
+// ——— 图鉴进度奖励（CardBookService.ClaimBookProgressReward）———
+// 2026-12-18 最新抓包（3333.har）：进度 12/40 时点第 2 档，官方客户端请求体解密后
+// 仍是 `08 00 10 01`（field1=0、field2=1），回包 album.claimed=[1,2]。
+// 服务端按当前可领进度发放下一档，field1 不是档位序号；claimed 存的是档位序号列表。
+// proto3 编码会省略默认值，所以请求体在 travel.ts 里按字节拼。
+message ClaimBookProgressRewardRequest {
+    int64 field_1 = 1;  // 抓包固定 0
+    int32 field_2 = 2;  // 抓包固定 1
+}
+
+message ClaimBookProgressRewardReply {
+    repeated corepb.Item items = 1;
+    ClaimBookProgressAlbum album = 2;
+}
+
+message ClaimBookProgressAlbum {
+    int32 book = 1;
+    repeated uint32 claimed = 2;
 }

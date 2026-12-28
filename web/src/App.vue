@@ -1,25 +1,10 @@
 <script setup lang="ts">
-import type { ThemeKey } from '@/styles/theme-presets'
-import { onMounted } from 'vue'
 import { RouterView } from 'vue-router'
 import ToastContainer from '@/components/ToastContainer.vue'
-import { useAppStore } from '@/stores/app'
-import { isThemeKey } from '@/styles/theme-presets'
-
-const appStore = useAppStore()
-
-// 立即应用保存的主题（在组件挂载前）
-const savedTheme = localStorage.getItem('ui_theme')
-if (isThemeKey(savedTheme))
-  appStore.applyTheme(savedTheme as ThemeKey)
-
-onMounted(() => {
-  appStore.fetchTheme()
-})
 </script>
 
 <template>
-  <div class="app-root h-screen w-screen overflow-hidden ui-fg-1">
+  <div class="app-root h-full w-full overflow-hidden ui-fg-1">
     <RouterView />
     <ToastContainer />
   </div>
@@ -38,6 +23,9 @@ body {
 }
 
 .app-root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
   background: var(--app-bg);
 }
 </style>

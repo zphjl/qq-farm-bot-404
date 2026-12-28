@@ -5,6 +5,7 @@ const DEFAULT_API_CALL_TIMEOUT_MS = 10000;
 // 好友现场天气需要逐个 Enter/Leave，单批最多 5 位好友；
 // 好友列表只读缓存或拉一次名单，给的余量少一些。
 const API_CALL_TIMEOUTS_MS: Record<string, number> = {
+    rawProto: 70000,
     getPetDiary: 90000,
     operatePetDiary: 180000,
     getPetDiaryRecords: 30000,
@@ -12,6 +13,18 @@ const API_CALL_TIMEOUTS_MS: Record<string, number> = {
     scanWeatherFriends: 60000,
     getWeatherFriends: 30000,
     clearRanchIllustratedNew: 40000,
+    // 旅行面板改为严格串行读多个只读 RPC（避免并发压满网关、心跳超时掉线）：
+    // 单次调用内部可能串 5~8 个 RPC，默认 10s 不够，放宽到与内部 rpc 超时相称的预算。
+    getTravelActivity: 60000,
+    getTravelTrip: 45000,
+    getTravelMemory: 60000,
+    // 牧场只读状态可能等待当前自动化任务结束并恢复场景，默认 10s 容易在后台巡查期间误报超时。
+    getRanchState: 40000,
+    useItem: 40000,
+    // 锁定/解锁是面板写操作，需要排在自动化任务之后执行（内部还会先拉一次背包再发 LockItems/UnlockItems），
+    // 与 useItem 同类：后台巡查占用互斥队列时默认 10s 会直接以 API Timeout 失败，前端只看到「锁定失败」。
+    setItemsLocked: 40000,
+    purchaseMallProduct: 40000,
 };
 
 interface WorkerManagerOptions {

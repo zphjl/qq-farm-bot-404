@@ -10,10 +10,14 @@ import RanchMarketPanel from '@/components/ranch/RanchMarketPanel.vue'
 import RanchSceneHost from '@/components/ranch/RanchSceneHost.vue'
 import RanchShopPanel from '@/components/ranch/RanchShopPanel.vue'
 import DecorationGoodsCard from '@/components/shop/DecorationGoodsCard.vue'
+import GameMallPanel from '@/components/shop/GameMallPanel.vue'
+import LimitedMallPanel from '@/components/shop/LimitedMallPanel.vue'
 import MysteryGoodsCard from '@/components/shop/MysteryGoodsCard.vue'
 import PurchaseQuantityModal from '@/components/shop/PurchaseQuantityModal.vue'
 import RareShopPanel from '@/components/shop/RareShopPanel.vue'
 import SeedGoodsCard from '@/components/shop/SeedGoodsCard.vue'
+import PetDecorPanel from '@/components/shop/PetDecorPanel.vue'
+import SkinDecorPanel from '@/components/shop/SkinDecorPanel.vue'
 import ShopAccountHeader from '@/components/shop/ShopAccountHeader.vue'
 import ShopEmptyState from '@/components/shop/ShopEmptyState.vue'
 import ShopTabToolbar from '@/components/shop/ShopTabToolbar.vue'
@@ -21,6 +25,7 @@ import { createShopAvailability } from '@/composables/shop/useShopAvailability'
 import { useAccountStore } from '@/stores/account'
 import { useSceneStore } from '@/stores/scene'
 import { COUPON_ITEM_ID, DIAMOND_ITEM_ID, GOLD_BEAN_ITEM_ID, GOLD_ITEM_ID, useShopStore } from '@/stores/shop'
+import { useSkinShopStore } from '@/stores/skin-shop'
 import { useStatusStore } from '@/stores/status'
 import { useToastStore } from '@/stores/toast'
 import { formatCurrencyAmountByLabel } from '@/utils/number-format'
@@ -29,6 +34,7 @@ import { pickCurrencyBalance } from '@/utils/shop-currency'
 
 const accountStore = useAccountStore()
 const shopStore = useShopStore()
+const skinShop = useSkinShopStore()
 const statusStore = useStatusStore()
 const sceneStore = useSceneStore()
 const toast = useToastStore()
@@ -43,20 +49,26 @@ const {
   propsGoods,
   mysteryOffer,
   rare,
+  gameMall,
+  limitedMall,
   loading,
   propsLoading,
   mysteryLoading,
   rareLoading,
+  gameMallLoading,
+  limitedMallLoading,
   error,
   propsError,
   mysteryError,
   rareError,
+  gameMallError,
+  limitedMallError,
   seedsFromLocalConfig,
 } = storeToRefs(shopStore)
 
-const tab = ref<'seed' | 'decoration' | 'mystery' | 'rare'>('seed')
+const tab = ref<'mall' | 'seed' | 'decoration' | 'mystery' | 'rare' | 'skin' | 'petDecor' | 'limited'>('mall')
 const ascending = ref(true)
-const SHOP_TABS = new Set(['seed', 'decoration', 'mystery', 'rare'])
+const SHOP_TABS = new Set(['mall', 'seed', 'decoration', 'mystery', 'rare', 'skin', 'petDecor', 'limited'])
 const mysteryAutoBuyEnabled = ref(false)
 // 钻石走 pay 服务单独查询，节流 30s，避免每次进店或切场景都打一次充值接口。
 const diamondBalance = ref<number | null>(null)
@@ -120,31 +132,56 @@ const headerGold = computed(() => shopStore.currencyBalance(GOLD_ITEM_ID) ?? cur
 const headerCoupon = computed(() => pickCurrencyBalance(shopStore.currencyBalance(COUPON_ITEM_ID), couponFromStatus.value))
 const headerDiamond = computed(() => pickCurrencyBalance(shopStore.currencyBalance(DIAMOND_ITEM_ID), diamondBalance.value))
 const headerGoldBean = computed(() => shopStore.currencyBalance(GOLD_BEAN_ITEM_ID))
-const isAnyLoading = computed(() => loading.value || propsLoading.value || mysteryLoading.value || rareLoading.value)
+const isAnyLoading = computed(() => loading.value || propsLoading.value || mysteryLoading.value || rareLoading.value
+  || gameMallLoading.value || limitedMallLoading.value || skinShop.decorLoading || skinShop.petLoading)
 const activeIsEmpty = computed(() => {
+  if (tab.value === 'mall')
+    return !gameMall.value?.goods.length
   if (tab.value === 'seed')
     return sortedSeeds.value.length === 0
   if (tab.value === 'decoration')
     return propsGoods.value.length === 0
+  if (tab.value === 'skin')
+    return !skinShop.decor
+  if (tab.value === 'petDecor')
+    return !skinShop.petDecor
+  if (tab.value === 'limited')
+    return !limitedMall.value?.goods.length
   if (tab.value === 'rare')
     return !rare.value?.goods.length
   return !mysteryOffer.value
 })
 const activeError = computed(() => {
+  if (tab.value === 'mall')
+    return gameMallError.value
   if (tab.value === 'seed')
     return error.value
   if (tab.value === 'decoration')
     return propsError.value
+  if (tab.value === 'skin')
+    return skinShop.decorError
+  if (tab.value === 'petDecor')
+    return skinShop.petError
+  if (tab.value === 'limited')
+    return limitedMallError.value
   if (tab.value === 'rare')
     return rareError.value
   return mysteryError.value
 })
 const activeEmptyMessage = computed(() => {
   switch (tab.value) {
+    case 'mall':
+      return '暂无上架的游戏商城商品，请稍后刷新看看。'
     case 'seed':
       return '暂无种子商品，先刷新商城数据。'
     case 'decoration':
       return '暂无道具商品。'
+    case 'skin':
+      return '还没有可展示的场景装扮。'
+    case 'petDecor':
+      return '宠物商店当前没有在售时装。'
+    case 'limited':
+      return '暂无上架的限时商品，请稍后刷新看看。'
     case 'rare':
       return '当前没有稀有种子，看一次广告刷新货架后再试。'
     default:
@@ -206,8 +243,28 @@ async function refreshAll() {
   await Promise.all([
     shopStore.refreshAll(currentAccountId.value),
     refreshDiamond(),
+    // 装扮与限时商店按需读取：切到对应 tab 时再拉，避免进商城就多发 RPC。
+    tab.value === 'mall' ? shopStore.fetchGameMall(currentAccountId.value) : Promise.resolve(null),
+    tab.value === 'skin' ? skinShop.fetchDecor(currentAccountId.value, true) : Promise.resolve(null),
+    tab.value === 'petDecor' ? skinShop.fetchPetDecor(currentAccountId.value, true) : Promise.resolve(null),
+    tab.value === 'limited' ? shopStore.fetchLimitedMall(currentAccountId.value) : Promise.resolve(null),
   ])
 }
+
+/** 首次切到按需加载的 tab 才拉数据，避免进商城就多发 RPC。 */
+watch(tab, (next) => {
+  const id = String(currentAccountId.value || '')
+  if (!id)
+    return
+  if (next === 'mall' && !gameMall.value)
+    void shopStore.fetchGameMall(id)
+  if (next === 'skin' && !skinShop.decor)
+    void skinShop.fetchDecor(id)
+  if (next === 'petDecor' && !skinShop.petDecor)
+    void skinShop.fetchPetDecor(id)
+  if (next === 'limited' && !limitedMall.value)
+    void shopStore.fetchLimitedMall(id)
+})
 
 async function refreshDiamond(force = false) {
   const accountId = String(currentAccountId.value || '')
@@ -376,6 +433,7 @@ function confirmBuyPropsGoods(item: any) {
 
 watch(currentAccountId, () => {
   shopStore.clearShopData()
+  skinShop.clear()
   // 钻石余额属于账号级数据，切号必须先清空，避免短暂显示上一个账号的数值。
   diamondRequestId += 1
   diamondBalance.value = null
@@ -434,8 +492,12 @@ onMounted(() => {
         正在加载当前分区商品...
       </div>
 
-      <div v-else-if="activeError && activeIsEmpty && tab !== 'rare'" class="rounded-lg bg-red-50 p-8 text-center text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
+      <div v-else-if="activeError && activeIsEmpty && tab !== 'rare' && tab !== 'skin' && tab !== 'petDecor' && tab !== 'limited' && tab !== 'mall'" class="rounded-lg bg-red-50 p-8 text-center text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
         {{ activeError }}
+      </div>
+
+      <div v-else-if="tab === 'mall'" class="space-y-4">
+        <GameMallPanel />
       </div>
 
       <div v-else-if="tab === 'seed'" class="space-y-4">
@@ -476,6 +538,18 @@ onMounted(() => {
             @buy="confirmBuyPropsGoods"
           />
         </div>
+      </div>
+
+      <div v-else-if="tab === 'skin'" class="space-y-4">
+        <SkinDecorPanel :account-id="String(currentAccountId)" />
+      </div>
+
+      <div v-else-if="tab === 'petDecor'" class="space-y-4">
+        <PetDecorPanel :account-id="String(currentAccountId)" />
+      </div>
+
+      <div v-else-if="tab === 'limited'" class="space-y-4">
+        <LimitedMallPanel />
       </div>
 
       <div v-else-if="tab === 'rare'" class="space-y-4">

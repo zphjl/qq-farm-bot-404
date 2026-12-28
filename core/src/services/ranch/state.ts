@@ -3,6 +3,7 @@ import { getRanchFriendList } from './friend-roster';
 export {};
 
 const { rpc, inScene, isUnlocked } = require('./transport');
+const { isAutomationTaskBusy } = require('../automation-lock');
 const { animalMap, mutationMap, cubMap, canMap, facilityMap, itemMap, taskMap, itemDto, pendingOperationView, quantity, levelInfo, error } = require('./model');
 const { getServerTimeSec } = require('../../utils/utils');
 const { types } = require('../../utils/proto');
@@ -41,22 +42,37 @@ async function resourceBalance(raw: any, id: number): Promise<any> {
     return raw.diamondBalance;
 }
 
+/** 服务端会给未变异动物下发空 mutation 子消息；只有 mutation_type > 0 才是真正的巨大变异。 */
+function animalMutationDto(mutation: any): any | null {
+    const type = Number(mutation?.mutation_type) || 0;
+    if (type <= 0) return null;
+    return {
+        type,
+        source: Number(mutation.source) || 0,
+        weightX10: Number(mutation.weight_display_x10) || 0,
+        finalWeightX10: Number(mutation.weight_final_x10) || 0,
+        tier: Number(mutation.tier) || 0,
+        canStroke: mutation.strokable === true,
+    };
+}
+
 function animalDto(animal: any): any {
     const cfg = animalMap.get(Number(animal.animal_id));
     const stageNames = ['未知', '幼崽期', '成长期', '生产期', '成熟期', '可收获'];
     // 生产确认与货架上架是两个时点：服务端给出 delivering_until_ms，到期后才真正上架。
     const deliveringUntilMs = Number(animal.delivering_until_ms) || null;
     const nextTimes = [animal.infant_ready_at_ms, animal.grow_ready_at_ms, animal.produce_ready_at_ms, animal.mature_ready_at_ms].map(Number).filter(time => time > getServerTimeSec() * 1000);
-    const mutation = animal.mutation;
+    const mutation = animalMutationDto(animal.mutation);
     return {
         id: animal.animal_inst_id, ranchId: quantity(animal.ranch_inst_id), animalId: Number(animal.animal_id), slot: animal.slot_index,
-        name: `${mutation?.mutation_type ? '巨大' : ''}${cfg?.name || `动物${animal.animal_id}`}`, image: itemDto({ id: (mutation?.mutation_type && mutationMap.get(Number(animal.animal_id))?.giant_product_item) || cfg?.product_item?.id || Number(animal.animal_id), count: 1 }).image,
+        name: `${mutation ? '巨大' : ''}${cfg?.name || `动物${animal.animal_id}`}`, image: itemDto({ id: (mutation && mutationMap.get(Number(animal.animal_id))?.giant_product_item) || cfg?.product_item?.id || Number(animal.animal_id), count: 1 }).image,
         stage: animal.stage, stageName: animal.can_harvest ? '可收获' : animal.can_deliver ? '可生产' : animal.grass_blocked ? '缺少牧草' : stageNames[animal.stage],
         nextAtMs: nextTimes.length ? Math.min(...nextTimes) : null, deliveringUntilMs, grassBlocked: animal.grass_blocked,
         produceCount: animal.produce_count, maxProduceCount: cfg?.max_produce_count ?? null,
         canProduce: animal.can_deliver, canHarvest: animal.can_harvest, canFeed: animal.can_feed, canRelease: animal.can_donate,
-        limitedCanUsed: animal.limited_can_used,
-        mutation: mutation ? { type: mutation.mutation_type, source: mutation.source, weightX10: mutation.weight_display_x10, finalWeightX10: mutation.weight_final_x10, tier: mutation.tier, canStroke: mutation.strokable } : null,
+        // limited_can_used 表示每只动物限用一次的普通罐头已消耗，不代表变异或天生只能用有机罐头。
+        limitedCanUsed: animal.limited_can_used === true,
+        mutation,
     };
 }
 
@@ -70,6 +86,14 @@ function canActivateShed(facility: any, level: number): boolean {
     return level >= 21 && isPendingShed(facility);
 }
 
+function isPendingLab(facility: any): boolean {
+    return facility.module_type === 10 && facility.facility_id === 8001001 && facility.state === 3;
+}
+
+function canActivateFacility(facility: any, level: number): boolean {
+    return canActivateShed(facility, level) || isPendingLab(facility);
+}
+
 function facilityDto(facility: any, level: number): any {
     const metadata = facilityMap.get(Number(facility.facility_id));
     const next = facilityMap.get(metadata?.next_facility_id);
@@ -80,8 +104,8 @@ function facilityDto(facility: any, level: number): any {
     }) : [];
     return {
         id: quantity(facility.instance_id), facilityId: facility.facility_id,
-        name: metadata?.name || `设施${facility.facility_id}`, moduleType: facility.module_type,
-        state: facility.state, active: facility.state === 1, canActivate: canActivateShed(facility, level),
+        name: metadata?.name || `设施${facility.facility_id}`, description: metadata?.description || '', moduleType: facility.module_type,
+        state: facility.state, active: facility.state === 1, canActivate: canActivateFacility(facility, level),
         level: facility.level, capacity: facility.capacity, upgradeState: facility.upgrade_state,
         upgradeEndTime: Number(facility.upgrade_end_time),
         next: next ? { level: next.level, capacity: next.capacity, durationSec: next.upgrade_secs, requiredLevel: requirement ? Number(requirement[1]) : null, costs,
@@ -106,8 +130,16 @@ async function loadBag(): Promise<any> {
     return bag;
 }
 
+// 最近一次进入牧场场景读到的原始快照。自动化例程与面板读取都会刷新它；
+// 后台任务占用自动化锁时，只读面板直接复用这份快照，避免排队等待导致接口超时。
+let latestRawSnapshot: { raw: any; at: number } | null = null;
+// 概览生涯统计来自独立的 CareerInfoGet，单独缓存，自动化忙时概览也能直接返回最近一次快照。
+let latestCareerSnapshot: { career: any; at: number } | null = null;
+
 async function loadRaw(cells?: any): Promise<any> {
-    return { cells: cells || await rpc('cells'), bag: await loadBag() };
+    const raw = { cells: cells || await rpc('cells'), bag: await loadBag() };
+    latestRawSnapshot = { raw, at: Date.now() };
+    return raw;
 }
 
 function shedAwaitingActivation(raw: any): any {
@@ -116,6 +148,13 @@ function shedAwaitingActivation(raw: any): any {
     // 等级不足时服务端也可能下发这条占位记录，必须先按 21 级门槛过滤，否则会白发一次激活请求。
     const { level } = levelInfo(Number(balance(raw.bag, 1102).total));
     return raw.cells.facilities.find((facility: any) => canActivateShed(facility, level));
+}
+
+function facilityAwaitingActivation(raw: any, instanceId: string): any {
+    const { level } = levelInfo(Number(balance(raw.bag, 1102).total));
+    return raw.cells.facilities.find((facility: any) => (
+        quantity(facility.instance_id) === instanceId && canActivateFacility(facility, level)
+    ));
 }
 
 function snapshot(raw: any): any {
@@ -127,7 +166,7 @@ function snapshot(raw: any): any {
         grass: balance(raw.bag, 7001).total,
         // 沙漏（1006）用于加速建筑升级，顶部资源条要显示剩余秒数。
         hourglassSeconds: balance(raw.bag, 1006).total,
-        facilities: raw.cells.facilities.filter((facility: any) => [6, 7, 8].includes(facility.module_type)).map((facility: any) => facilityDto(facility, info.level)),
+        facilities: raw.cells.facilities.filter((facility: any) => [6, 7, 8, 10].includes(facility.module_type)).map((facility: any) => facilityDto(facility, info.level)),
     };
 }
 
@@ -149,6 +188,8 @@ function inventory(raw: any): any[] {
             type: metadata?.type || 0, sellPrices: item.show?.sells?.map(itemDto) || [],
             // 是否可卖统一走 salePrices：锁定、有出售条件、数量为 0 或多货币报价不完整都会返回空。
             canSell: salePrices(item).length > 0,
+            // 可与牧场背包「使用」动作对应的消耗类道具（如闪耀礼包）。
+            canUse: metadata?.can_use === 1 && Number(metadata?.type) === 11,
             can: canMap.get(Number(item.id)) || null, animalId: animal?.id || null, giantCub: !!animal?.giantCubItemId,
             husbandryType: animal?.husbandry_type ?? null,
             product: item.item_detail?.ranch_product ? {
@@ -216,11 +257,31 @@ async function market(raw: any): Promise<any> {
     return { opened: reply.opened, present: reply.present, periodDay: quantity(reply.period_day), roundIndex: reply.round_index,
         shelves: reply.shelves.map((shelf: any) => ({ id: shelf.shelf_id, name: shelf.shelf_name, sort: shelf.sort })),
         goods: reply.goods.map((card: any) => {
-            const discounted = Number(card.discount_start_time) > 0 && Number(card.discount_start_time) <= now && now < Number(card.discount_end_time);
+            // 限时折扣（农场精选的松果换化肥等）：cost_count 是原价，discount_price 是折后价。
+            // 游戏里只有松果货架的化肥打折，其余货架（便便特惠、金券）服务端不下发更低的 discount_price，
+            // 自然走原价。折后价必须严格小于原价才算折扣，避免把 discount_price=0 或旧值当成免费/折扣。
+            // 起止时间：proto3 省略 0，缺省视为全程有效；只需排除「尚未开始」与「已结束」。
+            // 时间按秒（与 getServerTimeSec 同口径）；若服务端给了毫秒级时间戳（>1e11）则先换算成秒。
+            const toSec = (value: any) => {
+                const n = Number(value) || 0;
+                return n > 1e11 ? Math.floor(n / 1000) : n;
+            };
+            const discountPrice = Number(card.discount_price) || 0;
+            const costCount = Number(card.cost_count) || 0;
+            const discountStart = toSec(card.discount_start_time);
+            const discountEnd = toSec(card.discount_end_time);
+            const discountOffered = discountPrice > 0 && costCount > 0 && discountPrice < costCount;
+            const withinWindow = (discountStart <= 0 || discountStart <= now) && (discountEnd <= 0 || now < discountEnd);
+            const discounted = discountOffered && withinWindow;
             const requirementsMet = card.buy_conds.every((condition: any) => condition.type === '最低等级' && /^\d+$/.test(condition.params) && level >= Number(condition.params));
             return { id: quantity(card.goods_id), shelfId: card.shelf_id, slot: card.slot,
                 reward: itemDto({ id: card.item_id, count: card.item_count }),
-                price: { ...itemDto({ id: card.cost_item_id, count: discounted ? card.discount_price : card.cost_count }), balance: balance(raw.bag, Number(card.cost_item_id)).total },
+                price: { ...itemDto({ id: card.cost_item_id, count: discounted ? discountPrice : card.cost_count }), balance: balance(raw.bag, Number(card.cost_item_id)).total },
+                // 原价始终下发（折扣时给界面划线对比用），折后价只在 discounted 时替换 price。
+                originalPrice: itemDto({ id: card.cost_item_id, count: card.cost_count }),
+                discounted,
+                discountStartTime: discountStart,
+                discountEndTime: discountEnd,
                 remaining: Number(card.limit_count) > 0 ? Math.max(0, Number(card.limit_count) - Number(card.limit_used)) : null,
                 requiredLevel: card.buy_conds.find((condition: any) => condition.type === '最低等级')?.params || null,
                 available: reply.opened && reply.present && requirementsMet && (Number(card.limit_count) === 0 || Number(card.limit_used) < Number(card.limit_count)),
@@ -277,16 +338,30 @@ async function ranchCareer(gid: number): Promise<any> {
     };
 }
 
+function baseState(raw: any): any {
+    const state = snapshot(raw);
+    state.pendingOperations = require('./operation-state').forCurrentAccount().pending().map(pendingOperationView);
+    return state;
+}
+
 async function getState(view = 'animals', shopId?: number, hostGid?: string): Promise<any> {
-    if (!['animals', 'facilities', 'bag', 'shop', 'market', 'tasks', 'friends', 'illustrated', 'activities', 'cans', 'overview', 'mall'].includes(view)) throw error('INVALID_ARGUMENT', '未知牧场页面');
+    if (!['animals', 'facilities', 'bag', 'shop', 'market', 'tasks', 'friends', 'illustrated', 'activities', 'cans', 'overview', 'mall', 'lab', 'decor'].includes(view)) throw error('INVALID_ARGUMENT', '未知牧场页面');
     if (!isUnlocked()) return { unlocked: false, sceneId: 2, reason: '牧场尚未解锁，请先在游戏中完成开启条件' };
+    if (['animals', 'facilities', 'bag', 'overview'].includes(view) && latestRawSnapshot && isAutomationTaskBusy()) {
+        const state = baseState(latestRawSnapshot.raw);
+        if (view === 'bag') state.bag = inventory(latestRawSnapshot.raw);
+        if (view === 'overview') state.career = latestCareerSnapshot?.career ?? null;
+        return { ...state, fromCache: true, cachedAt: latestRawSnapshot.at };
+    }
     return inScene(async (cells: any) => {
         const raw = await loadRaw(cells);
-        const state = snapshot(raw);
-        state.pendingOperations = require('./operation-state').forCurrentAccount().pending().map(pendingOperationView);
+        const state = baseState(raw);
         if (view === 'bag') state.bag = inventory(raw);
         // 生涯统计只随概览返回：它在协议上是独立的路由，其它视图不需要多打一次。
-        if (view === 'overview') state.career = await ranchCareer(getUserState().gid);
+        if (view === 'overview') {
+            state.career = await ranchCareer(getUserState().gid);
+            if (state.career) latestCareerSnapshot = { career: state.career, at: Date.now() };
+        }
         if (view === 'shop') state.shop = await catalog(raw, Number(shopId ?? 5));
         if (view === 'market') state.market = await market(raw);
         if (view === 'cans') state.canShop = await canCatalog(raw, Number(shopId ?? 6));
@@ -298,6 +373,8 @@ async function getState(view = 'animals', shopId?: number, hostGid?: string): Pr
             state.dailyBenefit = await require('./daily-benefit').read();
         }
         if (view === 'illustrated') state.book = await require('./book').getBook();
+        if (view === 'lab') state.lab = await require('./lab').getLabInfo(raw);
+        if (view === 'decor') state.decor = await require('./decor').getRanchDecorPanel(raw);
         if (view === 'activities') {
             state.dailyShare = require('./daily-share').getState();
             const reply = await rpc('activities', { game_scene_id: 2 });
@@ -336,4 +413,4 @@ async function resourceBalances(keys: string[]): Promise<any[]> {
     });
 }
 
-module.exports = { getState, loadBag, loadRaw, isPendingShed, shedAwaitingActivation, snapshot, balance, bagItems, inventory, salePrices, taskList, catalog, market, readMarketRotation, canCatalog, ranchMallCatalog, canLockRanchItem, ranchCareer, resourceBalance, isRanchResource, resourceBalances, animalDto };
+module.exports = { getState, loadBag, loadRaw, isPendingShed, isPendingLab, shedAwaitingActivation, facilityAwaitingActivation, snapshot, balance, bagItems, inventory, salePrices, taskList, catalog, market, readMarketRotation, canCatalog, ranchMallCatalog, canLockRanchItem, ranchCareer, resourceBalance, isRanchResource, resourceBalances, animalDto };

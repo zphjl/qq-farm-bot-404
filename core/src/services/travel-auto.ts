@@ -19,6 +19,7 @@
 export {};
 
 const { TRAVEL_ACTIVITY_BEGIN_SEC, TRAVEL_ACTIVITY_END_SEC, isTravelActivityActive } = require('../config/travel-activity-window');
+const { runWithLedgerSource } = require('../utils/request-context');
 
 const TRAVEL_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 /** 与节令 19 / 神秘商人 37 / 稀有商店 7 分钟的相位错开。 */
@@ -31,6 +32,24 @@ const MAX_LETTER_CLAIMS_PER_TICK = 5;
 const MAX_CARD_CLAIMS_PER_TICK = 5;
 /** 一轮最多主动邀请几个好友同游：避免一次把整个白名单打一遍撞网关限流。 */
 const MAX_INVITES_PER_TICK = 3;
+/**
+ * 读同游名单前先静默 1.5s。
+ * 自动化一轮里 GetTravelInfo / 领奖 / refresh 连发，名单紧跟其后必撞 1000032；
+ * 让网关窗口先过去再串行读两个列表。
+ */
+const INVITE_READ_QUIET_MS = 1500;
+/** 一轮最多领几个图鉴进度档位（档位一共 5 个，留有余量但不失控）。 */
+const MAX_BOOK_PROGRESS_CLAIMS_PER_TICK = 5;
+/** 一轮最多激活几件文创藏品（只做 0→1 激活，不做升星）。 */
+const MAX_COLLECTION_ACTIVATIONS_PER_TICK = 6;
+/** 一轮最多处理几档藏品评分奖励（一次领取打包所有达标档，这里只限制判断数量）。 */
+const MAX_SCORE_REWARD_CLAIMS_PER_TICK = 10;
+/**
+ * 图鉴进度 / 藏品激活是「有就领一次、之后靠 claimed/star 去重」的低频动作，
+ * 但读取快照本身要发 GetCardBook / GetCollections。避免每 10 分钟都打这两个接口，
+ * 用进程内节流：距上次检查不足这个间隔就整块跳过（worker 传进程级对象）。
+ */
+const COLLECT_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 /** 食物商店货币 → 允许自动购买的开关。1001 金币 / 1002 点券 / 1004 钻石（ItemInfo 实测）。 */
 const CURRENCY_SWITCH: Record<string, string> = {
@@ -50,6 +69,8 @@ const TRAVEL_AUTOMATION_KEYS = [
     'travel_auto_claim_settle',
     'travel_auto_claim_pass',
     'travel_auto_claim_card',
+    'travel_auto_claim_book_progress',
+    'travel_auto_activate_collection',
 ] as const;
 
 /**
@@ -201,6 +222,14 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         deployTravelDog,
         getTravelCardInbox,
         claimTravelCardGift,
+        getBookProgress,
+        claimBookProgressReward,
+        getCollectionActivationCandidates,
+        activateCollection,
+        getScoreRewardCandidates,
+        claimCollectionRewards,
+        // 图鉴/藏品低频检查的进程级时间戳对象（worker 传），失败/无变化时也按间隔推进。
+        collectCheckState,
         getTravelInvites,
         sendTravelInvite,
         acceptTravelInvite,
@@ -225,7 +254,7 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
     };
     const summary: any = {
         initial: 0, letters: 0, settle: 0, pass: 0, cards: 0, accepted: 0, invited: 0,
-        bought: 0, trip: 0, guard: 0, errors: 0,
+        bought: 0, trip: 0, guard: 0, bookProgress: 0, collections: 0, collectionScore: 0, errors: 0,
     };
     const run = async (title: string, action: string, fn: () => Promise<any>) => {
         try {
@@ -254,6 +283,29 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         return state;
     };
 
+    /**
+     * 邀请窗口期内，把「读同游名单」提到本轮最前面。
+     *
+     * 原来这个读名单排在领信 / 结算 / 战令 / 赠卡 / 多次 refresh 之后，
+     * 网关对同一账号的紧邻请求限流（1000032），名单几乎必读降级，
+     * 于是 degraded=true → 本轮不邀请。现在只要在窗口内，刚读到状态就先静默
+     * 1.5s 再串行读两个列表，后面步骤复用这份快照，不再重复打名单接口。
+     * 还没出发（没有窗口）的号不预读，避免每轮白 send 两个 RPC。
+     */
+    const inviteAllowedUids = automation.travel_auto_invite === true && getTravelInvites && sendTravelInvite
+        ? travelWhiteList(automation.travel_auto_invite_uids)
+        : [];
+    const readInvitesWithQuiet = async (label: string) => {
+        await pause(INVITE_READ_QUIET_MS);
+        return await run(label, 'read-invites', () => getTravelInvites());
+    };
+    let earlyInvites: any = null;
+    let earlyInvitesRead = false;
+    if (inviteAllowedUids.length && isTraveling(state) && state?.invites?.inviteOpen === true) {
+        earlyInvitesRead = true;
+        earlyInvites = await readInvitesWithQuiet('读取同游名单（窗口期内提前）');
+    }
+
     // 0) 领出行初始道具（见面礼）：ClaimInitialItem 空请求、服务端幂等。
     //    服务端若在 TravelData.field 10 下发了 pending 标记就以它为准（true=待领）；
     //    没有这一层（老回包 / 已领过整段不下发）时回退到「本进程成功领一次」的标记。
@@ -267,14 +319,20 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         } else {
             const result = await run('领取初始道具', 'claim-initial', () => claimTravelInitialItem());
             if (result) {
-                summary.initial++;
+                // 1049017「已领取」也是终态：服务层转成 alreadyClaimed 返回，
+                // 同样置位进程标记，下一轮不再发这个幂等空请求（日志里曾每轮重复上百次）。
                 if (initialClaimState) initialClaimState.done = true;
-                tlog('已领取出行初始道具（见面礼）', 'success', { action: 'claim-initial' });
-                await pause(STEP_SPACER_MS);
-                try { await refresh(); }
-                catch (error: any) {
-                    summary.errors++;
-                    tlog(`领取初始道具后刷新状态失败: ${error?.message || error}`, 'error', { action: 'refresh' });
+                if (result.alreadyClaimed === true) {
+                    skip('initial-already-claimed', '出行初始道具服务端已领取，跳过');
+                } else {
+                    summary.initial++;
+                    tlog('已领取出行初始道具（见面礼）', 'success', { action: 'claim-initial' });
+                    await pause(STEP_SPACER_MS);
+                    try { await refresh(); }
+                    catch (error: any) {
+                        summary.errors++;
+                        tlog(`领取初始道具后刷新状态失败: ${error?.message || error}`, 'error', { action: 'refresh' });
+                    }
                 }
             }
         }
@@ -370,6 +428,91 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         }
     }
 
+    // 4.5) 图鉴进度自动领取 + 文创藏品自动激活 + 藏品评分奖励自动领取（低频区块，共用一次节流）。
+    //      这三类都是「有就做一次、之后靠服务端 claimed/star 去重」的动作，
+    //      但读快照本身要发 GetCardBook / GetCollections，故按进程级时间戳节流，
+    //      避免每 10 分钟都打这两个只读接口（网关限流主因）。
+    const wantBookClaim = automation.travel_auto_claim_book_progress === true && getBookProgress && claimBookProgressReward;
+    const wantCollectionActivate = automation.travel_auto_activate_collection === true && getCollectionActivationCandidates && activateCollection;
+    const wantScoreReward = automation.travel_auto_claim_collection_score === true && getScoreRewardCandidates && claimCollectionRewards;
+    if (wantBookClaim || wantCollectionActivate || wantScoreReward) {
+        const nowMs = Date.now();
+        const lastCheck = number(collectCheckState?.lastAt);
+        if (collectCheckState && nowMs - lastCheck < COLLECT_CHECK_INTERVAL_MS) {
+            skip('collect-throttled', '图鉴进度/藏品激活/评分奖励距上次检查不足 30 分钟，跳过本轮');
+        } else {
+            // 推进时间戳：即便本轮读失败也按间隔前进，避免异常时每轮都重试打接口。
+            if (collectCheckState) collectCheckState.lastAt = nowMs;
+
+            if (wantBookClaim) {
+                const progress = await run('读取图鉴进度', 'read-book-progress', () => getBookProgress());
+                const claimable = (progress?.claimable || [])
+                    .map((target: any) => Number(target))
+                    .filter((target: number) => Number.isFinite(target) && target > 0)
+                    .slice(0, MAX_BOOK_PROGRESS_CLAIMS_PER_TICK);
+                if (!claimable.length) {
+                    skip('no-book-progress', `图鉴进度已收集 ${number(progress?.owned)} 种，暂无达标未领的档位`);
+                } else {
+                    for (const target of claimable) {
+                        const result = await run(`领取图鉴进度档位 ${target}`, 'claim-book-progress', () => claimBookProgressReward(target));
+                        if (!result) break;
+                        summary.bookProgress++;
+                        const rewardText = (result.items || []).map((item: any) => `${item.name || item.id}×${item.count}`).join('、');
+                        tlog(`已领取图鉴进度档位 ${target}${rewardText ? `（${rewardText}）` : ''}${result.alreadyClaimed ? '（服务端已领）' : ''}`, 'success', {
+                            action: 'claim-book-progress', target,
+                        });
+                        await pause(STEP_SPACER_MS);
+                    }
+                }
+            }
+
+            if (wantCollectionActivate) {
+                const candidates = await run('读取文创藏品激活候选', 'read-collection-candidates', () => getCollectionActivationCandidates());
+                const list = (candidates || []).slice(0, MAX_COLLECTION_ACTIVATIONS_PER_TICK);
+                if (!list.length) {
+                    skip('no-collection-activate', '文创藏品暂无收集到且未激活的');
+                } else {
+                    for (const item of list) {
+                        const result = await run(`激活文创藏品「${item.name || item.id}」`, 'activate-collection', () => activateCollection({
+                            collectionId: item.id,
+                            expectedStarLevel: 0,
+                            expectedCosts: item.expectedCosts,
+                        }));
+                        if (!result) break;
+                        summary.collections++;
+                        tlog(`已激活文创藏品「${item.name || item.id}」`, 'success', {
+                            action: 'activate-collection', collectionId: String(item.id),
+                        });
+                        await pause(STEP_SPACER_MS);
+                    }
+                }
+            }
+
+            if (wantScoreReward) {
+                // 放在藏品激活之后读候选：激活会提升总评分，这里能拿到最新快照（getCollectionsSnapshot 每次重新读）。
+                const candidates = await run('读取藏品评分奖励候选', 'read-score-reward', () => getScoreRewardCandidates());
+                const list = (candidates || []).slice(0, MAX_SCORE_REWARD_CLAIMS_PER_TICK);
+                if (!list.length) {
+                    skip('no-score-reward', '藏品评分奖励暂无达标未领的档位');
+                } else {
+                    const scores = list.map((row: any) => number(row.score)).join('/');
+                    const result = await run('领取藏品评分奖励', 'claim-score-reward', () => claimCollectionRewards());
+                    if (!result || result.skipped) {
+                        // 服务端回读发现没有可领的（并发/已领），视为本轮无事，不报错。
+                        if (result?.skipped) skip('score-reward-skipped', '藏品评分奖励领取时服务端已无可领档位');
+                    } else {
+                        summary.collectionScore++;
+                        const rewardText = (result.rewards || []).map((item: any) => `${item.name || item.id}×${item.count}`).join('、');
+                        tlog(`已领取藏品评分奖励（达标档位 ${scores} 分）${rewardText ? `：${rewardText}` : ''}`, 'success', {
+                            action: 'claim-score-reward', scores,
+                        });
+                        await pause(STEP_SPACER_MS);
+                    }
+                }
+            }
+        }
+    }
+
     // 5) 自动接受同游邀请：只接受白名单里的好友。接受后直接进入对方的行程，
     //    所以必须排在「自己出发」之前，否则本轮会先自己出发、把邀请晾着。
     let joinedCompanion = false;
@@ -413,15 +556,13 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
     } else if (!settleClearedThisTick && (state?.settlePending === true || state?.trip?.settlePending === true)) {
         skip('settle-pending', '游历结算待领取，先结算再出发');
     } else {
-        try { await refresh(); }
-        catch (error: any) {
-            summary.errors++;
-            tlog(`出发前刷新状态失败: ${error?.message || error}`, 'error', { action: 'refresh' });
-        }
+        // 出发前不再单独 refresh：本轮开始已读过 state，中间的战令/赠卡/邀请检查都是只读，
+        // 不会改变旅行状态；真正会改状态的写操作（领信/结算/接受邀请）后面各自刷新过了。
+        // startTrip 里收回守护狗、买食物后仍会刷新确认，安全性不靠这次多余的全量读。
         if (isTraveling(state)) {
-            skip('traveling', '出发前复查发现已有宠物犬在旅行中，跳过本次出发');
+            skip('traveling', '已有宠物犬在旅行中，跳过本次出发');
         } else if (!settleClearedThisTick && (state?.settlePending === true || state?.trip?.settlePending === true)) {
-            skip('settle-pending', '出发前复查发现游历结算待领取，先结算再出发');
+            skip('settle-pending', '游历结算待领取，先结算再出发');
         } else if (state) {
             await startTrip(automation, deps, state, { summary, tlog, skip, run, pause, refresh: async () => {
                 state = await refresh();
@@ -433,18 +574,20 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
     // 7) 自动邀请同游：只邀请白名单里的好友，且只在出发后 60 分钟窗口内（TravelBase.invite_minutes）。
     //    以服务端邀请列表为准：state=1 才可邀请，pending=true 表示已发过、在等对方响应，不能重复发。
     if (automation.travel_auto_invite === true && sendTravelInvite) {
-        const allow = travelWhiteList(automation.travel_auto_invite_uids);
+        const allow = inviteAllowedUids;
         if (!allow.length) {
             skip('invite-no-list', '已开启自动邀请同游，但白名单为空（不会邀请任何人）');
         } else if (!isTraveling(state)) {
             skip('invite-not-traveling', '当前没有宠物犬在旅行，暂无同游邀请窗口');
-        } else if (joinedCompanion) {
-            // 刚接受别人的邀请=自己成了同行方，这一趟不该再拉第三个人
-            skip('invite-joined', '本轮刚接受好友的同游邀请，不再邀请其他人');
+        } else if (joinedCompanion || number(state?.invites?.companionCount) > 0) {
+            // 已有同行者：本轮刚接受别人的邀请，或本趟行程服务端已下发 companionCount > 0。
+            // 只看 joinedCompanion 不够——那是本轮临时变量，上一轮接受的人这轮会漏判，
+            // 于是继续去读名单、撞网关限流，白报一条「本轮不邀请」。以服务端下发为准。
+            skip('invite-joined', '本趟行程已有同行者，不再邀请其他人');
         } else if (state?.invites?.inviteOpen !== true) {
             skip('invite-closed', '同游邀请窗口未开启（出发已超过 60 分钟或已归来）');
         } else {
-            const fresh = await run('读取同游名单', 'read-invites', () => getTravelInvites());
+            const fresh = earlyInvitesRead ? earlyInvites : await readInvitesWithQuiet('读取同游名单');
             // 名单没读到 / 读取降级（网关 1000032）时一律不邀请：看不到 pending 就可能重复发。
             if (!fresh) {
                 skip('invite-read-failed', '同游名单读取失败，本轮不邀请');
@@ -475,7 +618,7 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         }
     }
 
-    tlog(`宠物旅行自动化本轮结束：初始道具 ${summary.initial}、领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、赠卡 ${summary.cards}、接受邀请 ${summary.accepted}、邀请同游 ${summary.invited}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、异常 ${summary.errors}`,
+    tlog(`宠物旅行自动化本轮结束：初始道具 ${summary.initial}、领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、赠卡 ${summary.cards}、图鉴档位 ${summary.bookProgress}、藏品激活 ${summary.collections}、接受邀请 ${summary.accepted}、邀请同游 ${summary.invited}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、异常 ${summary.errors}`,
         summary.errors ? 'error' : 'ok', summary);
     return { skipped: false, ...summary };
 }
@@ -643,6 +786,8 @@ let travelAutomation: any = null;
 let lastIntervalMs = 0;
 /** 进程级初始道具领取标记：成功一次后本进程不再重复请求（服务端本身幂等）。 */
 const initialClaimState = { done: false };
+/** 图鉴进度/藏品激活低频检查的进程级时间戳，避免每轮都打 GetCardBook / GetCollections。 */
+const collectCheckState = { lastAt: 0 };
 
 /** 单轮定时器回调：注入 worker 进程内的旅行服务（连接上下文由 sendMsgAsync 持有）。 */
 async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<void> {
@@ -663,7 +808,10 @@ async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<vo
         const service = require('./activity-center');
         const { getServerTimeSec } = require('../utils/utils');
         travelAutomation = (config: any) => runTravelAutomation(config, {
-            getTravelActivity: () => service.getTravelActivity(),
+            // 自动化只读 trip 分区：全量 all 会并发发 7 个只读 RPC（含日记/地图/卡册），
+            // 自动化一轮要读 9 次，等于每 10 分钟多打几十个用不到的接口，是网关限流的主因。
+            // trip 分区已包含 trip/letters/settlePending/dogs/foods/toys/invites/guardDogId/starter 等全部自动化字段。
+            getTravelActivity: () => service.getTravelTrip(),
             getTravelPass: () => service.getTravelPass(),
             claimTravelInitialItem: () => service.claimTravelInitialItem(),
             initialClaimState,
@@ -676,6 +824,25 @@ async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<vo
             deployTravelDog: (dogId: unknown) => service.deployTravelDog(undefined, dogId),
             getTravelCardInbox: () => service.getTravelCardInbox(),
             claimTravelCardGift: (message: unknown) => service.claimTravelCardGift(undefined, message),
+            getBookProgress: () => service.getBookProgress(),
+            claimBookProgressReward: (target: unknown) => service.claimBookProgressReward(undefined, target),
+            getCollectionActivationCandidates: () => {
+                const collections = require('./collections');
+                return collections.getActivationCandidates();
+            },
+            activateCollection: (input: any) => {
+                const collections = require('./collections');
+                return collections.operateCollections('upgrade', input);
+            },
+            getScoreRewardCandidates: () => {
+                const collections = require('./collections');
+                return collections.getScoreRewardCandidates();
+            },
+            claimCollectionRewards: () => {
+                const collections = require('./collections');
+                return collections.operateCollections('claim');
+            },
+            collectCheckState,
             getTravelInvites: () => service.getTravelInvites(),
             sendTravelInvite: (uid: unknown) => service.sendTravelInvite(undefined, uid),
             acceptTravelInvite: (uid: unknown) => service.acceptTravelInvite(undefined, uid),
@@ -686,7 +853,8 @@ async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<vo
     await runExclusiveAutomationTask('travel', async () => {
         if (!isReady()) return;
         try {
-            await travelAutomation(getAutomation() || {});
+            // 本次自动化发出的购买/领奖请求带上来源前缀，货币流水归因显示「宠物旅行自动」。
+            await runWithLedgerSource('宠物旅行自动', () => travelAutomation(getAutomation() || {}));
         } catch (error: any) {
             log('活动', `宠物旅行自动化本轮异常: ${error?.message || error}`, {
                 module: 'activity', event: '宠物旅行自动', result: 'error',
