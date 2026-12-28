@@ -28,7 +28,7 @@ const path = require('node:path');
 const WebSocket = require(path.join(__dirname, '..', 'core', 'node_modules', 'ws'));
 
 const dist = path.resolve(__dirname, '..', 'core', 'dist');
-const DEFAULT_VER = '1.18.1.20_20261210';
+const DEFAULT_VER = '1.19.0.2_20261228';
 const HEARTBEAT_MS = 25000;      // 与官方一致：25 秒一条业务心跳
 const RECONNECT_MAX = 3;         // Code 一次性，重连成功概率低，限制次数避免空转
 

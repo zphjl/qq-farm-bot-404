@@ -221,7 +221,7 @@ node tools/decode-pet-travel.js core/data/capture/frames/pet-travel-01 GetTravel
 ### 保活会话守护
 
 ```bash
-node tools/keepalive-session.js --code <Code> --ver 1.18.1.20_20261210
+node tools/keepalive-session.js --code <Code> --ver 1.19.0.2_20261228
 ```
 
 用一次性 Code 建立长连接并维持 25 秒业务心跳，后续 RPC 探测复用这条连接，

@@ -590,6 +590,7 @@ useModalFocus(() => props.show, modalSurface, close)
 
         <CaptureLoginPanel
           v-if="activeTab === 'capture'"
+          :active="activeTab === 'capture'"
           :default-name="props.editData?.name || ''"
           @commit="handleCaptureCommit"
         />
