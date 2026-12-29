@@ -297,3 +297,11 @@ test('餐厅菜谱状态区分配餐可上架与主菜未掌握', () => {
     const masteredMain = model.mapRecipeProgress({ dish_id: 1902004, recipe_state: 2 });
     assert.equal(masteredMain.mastered, true);
 });
+
+test('餐厅活动只在新开的开业大吉与爆单计划页签读取', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const stateSource = fs.readFileSync(path.join(__dirname, '../src/services/restaurant/state.ts'), 'utf8');
+    assert.match(stateSource, /const needActivities = view === 'activity' \|\| view === 'opening' \|\| view === 'battlePass'/);
+    assert.match(stateSource, /virtualItems: \[\], allItems: \[\]/);
+});
