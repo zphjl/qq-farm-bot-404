@@ -57,7 +57,7 @@ function fixture() {
         require.cache[file] = { filename: file, loaded: true, exports };
     };
     stub('services/restaurant/transport', { rpc, inScene: fn => fn() });
-    stub('utils/utils', { getSystemClockMinutes: () => minute });
+    stub('utils/utils', { getSystemClockMinutes: () => minute, getSystemDateKey: () => '2026-12-29' });
     stub('utils/network', { getWs: () => 'socket', getUserState: () => ({ gid: '1' }) });
     const file = require.resolve('../dist/services/restaurant/auto-social');
     delete require.cache[file];
@@ -103,7 +103,7 @@ test('social: clean only eligible targets and never place more restaurant trash 
     await h.visit();
     assert.deepEqual(h.by('cleanTrash').map(x => x.host_gid), ['13']);
     assert.equal(h.by('useItem').length, 1);
-    assert.deepEqual(h.by('useItem')[0], { item: { id: 390001, count: 1 }, target: { host_gid: '12' } });
+    assert.deepEqual(h.by('useItem')[0], { item: { id: 390001, count: 1 }, target: { host_gid: '12', use_config_id: 0 } });
     h.snapshot.bag.allItems[0].realCount = 0;
     await h.visit();
     assert.equal(h.by('useItem').length, 1);

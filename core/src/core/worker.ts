@@ -173,6 +173,26 @@ function logDailyStaggerOnce(reason: string, nowMs: number = Date.now()): void {
     });
 }
 
+let restaurantDeferredUntil = 0;
+function restaurantNextRunAt(): number {
+    if (!unifiedSchedulerRunning || !initialFarmCheckDone || !initialFriendCheckDone || farmTaskRunning || friendTaskRunning
+        || !getAutomation().restaurant_auto_enabled) return Infinity;
+    return Math.max(restaurantDeferredUntil, require('../services/restaurant-automation').nextRunAt());
+}
+function restaurantHasTime(): boolean {
+    return unifiedSchedulerRunning && session.loginReady && !farmTaskRunning && !friendTaskRunning
+        && Date.now() < Math.min(nextFarmRunAt, nextFriendRunAt) && isGatewayHealthyForBusiness(getGatewayLoad());
+}
+function requestRestaurantTick(): void {
+    if (Date.now() < restaurantNextRunAt()) return;
+    if (!restaurantHasTime() || !isGatewayIdleForLowPriority(getGatewayLoad())) {
+        restaurantDeferredUntil = Date.now() + 3000;
+        return;
+    }
+    void runWithRequestClass('friend', () => require('../services/restaurant-automation').runRestaurantTick())
+        .catch((err: any) => logWarn('餐厅', err.message));
+}
+
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
     if (!unifiedSchedulerRunning || ranchRoutineQueued || farmTaskRunning || friendTaskRunning
@@ -496,13 +516,14 @@ async function runUnifiedTick(): Promise<void> {
     const now = Date.now();
     const dueFarm = now >= nextFarmRunAt;
     const dueFriend = now >= nextFriendRunAt;
-    if (!dueFarm && !dueFriend && now < ranchNextRunAt()) return;
+    if (!dueFarm && !dueFriend && now < Math.min(ranchNextRunAt(), restaurantNextRunAt())) return;
 
     const auto = getAutomation();
     // 好友按单次访问持锁，等待间隔不阻塞后续农场巡查。
     if (dueFarm) await runExclusiveAutomationTask('farm_tick', () => runFarmTick(auto));
     if (!unifiedSchedulerRunning || !session.loginReady || generation !== session.runtimeGeneration) return;
     if (dueFriend && !friendTaskRunning) void runFriendTick(auto);
+    requestRestaurantTick();
     void runRanchRoutine(true).catch((error: any) => logWarn('牧场', `牧场例程失败：${error.message}`));
 }
 
@@ -518,6 +539,7 @@ function scheduleUnifiedNextTick(): void {
         farmTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFarmRunAt) || (now + 1000)),
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFriendRunAt) || (now + 1000)),
         ranchNextRunAt(),
+        restaurantNextRunAt(),
     );
     if (!Number.isFinite(nextAt)) return;
     const delayMs = Math.max(1000, nextAt - now); // 最低 1 秒
@@ -548,6 +570,8 @@ function startUnifiedScheduler(): void {
 
 function stopUnifiedScheduler(): void {
     unifiedSchedulerRunning = false;
+    restaurantDeferredUntil = 0;
+    require('../services/restaurant-automation').resetSchedule?.();
     farmTaskRunning = false;
     friendTaskRunning = false;
     workerScheduler.clear('unified_next_tick');
@@ -818,8 +842,10 @@ function startQingMeiTimer(): void {
     }, { phaseMs: QINGMEI_CHECK_PHASE_MS });
 }
 
-function startRestaurantTimer(): void {
-    require('../services/restaurant-automation').startRestaurantTimer(workerScheduler, () => session.loginReady);
+function startRestaurantTimer(changed = false): void {
+    const generation = session.runtimeGeneration;
+    require('../services/restaurant-automation').startRestaurantTimer(workerScheduler,
+        () => session.loginReady && generation === session.runtimeGeneration, scheduleUnifiedNextTick, restaurantHasTime, changed);
 }
 
 // 好友互动自动化首跑延后 2.5 分钟：登录后先让农场主循环跑完一轮，
@@ -929,19 +955,9 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {  
             startCloseFriendTimer();
             startSolarTermClaimTimer();
             startQingMeiTimer();
-            startRestaurantTimer();
-            if (prevAuto?.restaurant_auto_enabled !== nextAuto.restaurant_auto_enabled && nextAuto.restaurant_auto_enabled === true) {
-                workerScheduler.setTimeoutTask('restaurant_after_save', 2000, () => {
-                    require('../services/restaurant-automation').runRestaurantTick(workerScheduler, () => session.loginReady).catch(() => null);
-                });
-            }
-            else {
-                const restaurantAutoChanged = Object.keys(nextAuto).some((key: string) => key.startsWith('restaurant_auto_')
-                    && JSON.stringify(nextAuto[key]) !== JSON.stringify((prevAuto as any)?.[key]));
-                if (restaurantAutoChanged && nextAuto.restaurant_auto_enabled === true) {
-                    require('../services/restaurant-automation').scheduleRestaurantClaimPass(1000);
-                }
-            }
+            const restaurantChanged = Object.keys(nextAuto).some((k: string) => k.startsWith('restaurant_')
+                && nextAuto[k] !== prevAuto?.[k]);
+            if (restaurantChanged) startRestaurantTimer(true);
             if (!!prevAuto?.star_solar_claim !== !!nextAuto?.star_solar_claim) {
                 // 刚打开就查一次：节令窗口只有几天，不该为了等一个半小时的间隔错过可领的。
                 workerScheduler.setTimeoutTask('solar_term_claim_after_save', 800, () => {

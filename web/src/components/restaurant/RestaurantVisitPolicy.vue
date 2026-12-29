@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { NSelect } from 'naive-ui/es/select'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import api from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -55,6 +54,19 @@ function update(blacklist: boolean, values: string[]) {
   // Never restore previous permissions implicitly when an exclusion is cleared.
   const visits = (blacklist ? allowed.value : next).filter(id => !denied.includes(id))
   automation.value = { ...automation.value, restaurant_friend_gids: visits, restaurant_friend_blacklist: denied }
+}
+
+function toggleValue(blacklist: boolean, value: string, checked: boolean) {
+  const values = blacklist ? blocked.value : allowed.value
+  update(blacklist, checked ? [...values, value] : values.filter(id => id !== value))
+}
+function addFromInput(event: Event, blacklist: boolean) {
+  const input = event.target as HTMLInputElement
+  const option = createOption(input.value, blacklist)
+  if (!option.disabled) {
+    update(blacklist, [...(blacklist ? blocked.value : allowed.value), option.value])
+    input.value = ''
+  }
 }
 
 function move(index: number, step: -1 | 1) {
@@ -176,14 +188,32 @@ function onToggle(event: Event) {
           <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">
             {{ list.title }} · {{ list.values.length }}/{{ limit }}
           </div>
-          <NSelect
-            :aria-label="`餐厅好友${list.title}`"
-            :value="list.values" :options="list.options" :disabled="disabled"
-            :on-create="text => createOption(text, list.blacklist)"
-            placeholder="搜索昵称，或输入 GID 添加"
-            multiple filterable clearable tag
-            @update:value="update(list.blacklist, $event)"
-          />
+          <div class="visit-picker">
+            <input
+              type="search"
+              class="visit-hour mb-2 w-full"
+              placeholder="搜索昵称，或按 Enter 输入 GID 添加"
+              :disabled="disabled"
+              @keydown.enter.prevent="addFromInput($event, list.blacklist)"
+            >
+            <div class="visit-options">
+              <label
+                v-for="opt in list.options"
+                :key="opt.value"
+                class="visit-option"
+                :class="{ 'visit-option--disabled': opt.disabled }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="list.values.includes(String(opt.value))"
+                  :disabled="disabled || (opt.disabled && !list.values.includes(String(opt.value)))"
+                  @change="toggleValue(list.blacklist, String(opt.value), ($event.target as HTMLInputElement).checked)"
+                >
+                <span>{{ opt.label }}</span>
+              </label>
+              <span v-if="!list.options.length" class="text-xs text-gray-500">暂无好友选项</span>
+            </div>
+          </div>
         </div>
       </div>
       <p v-if="hint" class="mt-2 text-xs text-gray-500 dark:text-gray-400" role="status">
@@ -206,6 +236,30 @@ function onToggle(event: Event) {
 </template>
 
 <style scoped>
+.visit-picker {
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  padding: 8px;
+  background: var(--ui-surface-strong);
+}
+.visit-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+.visit-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.visit-option--disabled { opacity: .55; cursor: not-allowed; }
 .visit-hour {
   min-width: 0;
   padding: 5px 8px;

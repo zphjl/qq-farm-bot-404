@@ -67,6 +67,7 @@ test('rejected and unsent requests do not consume the quota; an excessive charge
 test('medium and large takeout share one daily diamond allowance', async t => {
     const { init, config } = fixture(t);
     config.restaurant_auto_buy_takeout_diamond_count = 1;
+    config.restaurant_diamond_daily = 8;
     const quote = { key: 'takeout:medium', label: '中份', amount: 8, currency: 1004 };
     const buy = async () => ({ completed: 1, costs: [{ itemId: 1004, amount: 8 }] });
     assert.equal(await init().perform(quote, buy), null);

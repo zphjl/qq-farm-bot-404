@@ -57,6 +57,8 @@ function harness(overrides = {}) {
     const restaurant = {
         getRestaurantState: async view => { views.push(view); return snapshot; },
         operateRestaurant: load('restaurant/actions', inner).operate,
+        inRestaurantScene: run => run(),
+        isRestaurantUnlocked: () => true,
     };
     const files = new Map();
     const ledgerWrites = [];
@@ -86,6 +88,11 @@ function harness(overrides = {}) {
         './restaurant/auto-social': social, './restaurant/auto-dishes': { runKitchen: step('runKitchen') },
         './restaurant/auto-staff': { autoHire: step('autoHire'), autoClaimWage: step('autoClaimWage') },
         './restaurant/model': model, './restaurant/transport': transport,
+        '../config/restaurant-automation': require('../dist/config/restaurant-automation'),
+        './restaurant/round': require('../dist/services/restaurant/round'),
+        './restaurant/policy': require('../dist/services/restaurant/policy'),
+        './restaurant/budget': require('../dist/services/restaurant/budget'),
+        './pay': { getRechargeInfo: async () => ({ recharge_infos: [{ balance: 500 }] }) },
     });
     return {
         auto, clock, snapshot, views, calls, routes, replies, lock, network, module, restaurant, ledgerWrites,
@@ -109,25 +116,26 @@ test('restaurant orchestration calls all six enabled delegates with one account 
         .map(row => row[0] === 'runStudy' ? row[3] : row.at(-1));
     assert.ok(guards.every(g => g === guards[0] && typeof g.perform === 'function'));
     assert.equal(h.calls[0][1], h.snapshot);
-    assert.deepEqual(h.calls[2][1], h.auto);
+    assert.equal(h.calls[2][1].restaurant_auto_hire, true);
+    assert.equal(h.calls[2][1].restaurant_coin_limit, 5000);
 });
 
-test('manual execution cannot bypass the saved master, step flags or a disable while queued', async () => {
+test('manual execution only follows the explicit form and never bypasses disable while queued', async () => {
     const h = harness({ restaurant_auto_enabled: false });
-    const invoke = () => h.run({ restaurant_auto_enabled: true, restaurant_auto_hire: true }, { manual: true });
-    assert.equal((await invoke()).skipped, 'disabled');
+    await assert.rejects(h.run(undefined, { manual: true }), /缺少/);
+    assert.equal((await h.run({ restaurant_auto_enabled: false, restaurant_auto_hire: true }, { manual: true })).skipped, 'disabled');
     assert.equal((await h.module.runRestaurantClaimPass()).skipped, 'disabled');
     assert.equal(h.views.length, 0);
-    h.auto.restaurant_auto_enabled = true;
-    assert.equal((await invoke()).completed, 0);
     h.lock.runExclusiveAutomationTask = (_, run) => {
         h.auto.restaurant_auto_enabled = false;
         return run();
     };
-    assert.equal((await invoke()).skipped, 'disabled');
+    const result = await h.run({ restaurant_auto_enabled: true, restaurant_auto_hire: true }, { manual: true });
+    assert.equal(result.ok, true);
     assert.equal(h.views.length, 1);
-    assert.deepEqual(h.calls, []);
-    assert.deepEqual(h.routes, []);
+    assert.deepEqual(h.calls.map(row => row[0]), ['autoHire']);
+    assert.equal(h.lock.runExclusiveAutomationTask.length, 2);
+    assert.equal((await h.module.runRestaurantClaimPass()).skipped, 'disabled');
 });
 
 test('claim notifications cannot run under stale permissions while queued', async () => {
@@ -142,37 +150,35 @@ test('claim notifications cannot run under stale permissions while queued', asyn
     assert.equal(h.routes.length, 0);
 });
 
-test('changing the interval replaces the old timer without duplicating the first run or event listeners', async () => {
+test('changing the interval or switch reschedules the unified timer without registering standalone timers', async t => {
+    let now = 100000;
+    t.mock.method(Date, 'now', () => now);
     const h = harness();
-    const jobs = new Map();
-    const add = (key, ms, fn, options) => {
-        assert.ok(!jobs.has(key), 'old timer still present: ' + key);
-        jobs.set(key, { ms, fn, options });
-    };
+    const calls = [];
     const scheduler = {
-        has: k => jobs.has(k), clear: k => jobs.delete(k), setTimeoutTask: add, setIntervalTask: add,
+        has: () => false, clear: () => {}, setTimeoutTask: (...args) => calls.push(['timeout', ...args]),
+        setIntervalTask: (...args) => calls.push(['interval', ...args]),
     };
-    const start = () => h.module.startRestaurantTimer(scheduler, () => true);
+    let wakes = 0;
+    const start = (changed = false) => h.module.startRestaurantTimer(scheduler, () => true, () => wakes++, () => true, changed);
+    h.auto.restaurant_interval_minutes = 30;
     start();
-    const initial = jobs.get('restaurant_initial');
-    const first = jobs.get('restaurant_interval');
-    assert.equal(first.ms, 30 * 60_000);
+    assert.equal(h.module.nextRunAt(), 130000);
+    now = 105000;
     start();
-    assert.equal(jobs.get('restaurant_interval'), first);
+    assert.equal(wakes, 1);
+    assert.equal(h.module.nextRunAt(), 130000);
     h.auto.restaurant_interval_minutes = 5;
     start();
-    const interval = jobs.get('restaurant_interval');
-    assert.notEqual(interval, first);
-    assert.equal(interval.ms, 300_000);
-    assert.equal(interval.options.preventOverlap, true);
-    assert.equal(jobs.get('restaurant_initial'), initial);
-    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 1);
-    await interval.fn();
-    assert.equal(h.views.length, 1);
-    jobs.set('restaurant_after_save', {});
+    assert.equal(h.module.nextRunAt(), 105000 + 5 * 60000);
     h.auto.restaurant_auto_enabled = false;
     start();
-    assert.equal(jobs.size, 0);
+    assert.equal(h.module.nextRunAt(), Infinity);
+    h.auto.restaurant_auto_enabled = true;
+    start();
+    assert.equal(h.module.nextRunAt(), 135000);
+    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 1);
+    assert.deepEqual(calls, [], '餐厅不再注册独立周期定时器');
 });
 
 test('an unconfirmed exit from a friend restaurant halts the tick before dispatch', async () => {
@@ -196,7 +202,8 @@ function food(id, itemId, currency) {
 
 test('medium and large takeout share one daily diamond quota; vouchers have their own limit', async () => {
     const h = harness({ restaurant_auto_buy_takeout_diamond: true, restaurant_auto_buy_takeout_diamond_count: 2,
-        restaurant_auto_buy_takeout_voucher: true, restaurant_auto_buy_takeout_voucher_count: 1 });
+        restaurant_auto_buy_takeout_voucher: true, restaurant_auto_buy_takeout_voucher_count: 1,
+        restaurant_diamond_daily: 20, restaurant_voucher_daily: 10, restaurant_coin_reserve: 0 });
     const large = food(3, 80043, 1004);
     large.purchase_limit.limit_count = 10;
     h.replies.mallList.goods_list.push(food(1, 80041, 1036), food(2, 80042, 1004), large);
@@ -252,7 +259,8 @@ test('a changed dish, replenished slot or new lowest-price target cannot be over
 });
 
 test('paid goods are rechecked for currency, price and reward before buying', async () => {
-    const h = harness({ restaurant_auto_buy_takeout_diamond: true, restaurant_auto_buy_takeout_diamond_count: 1 });
+    const h = harness({ restaurant_auto_buy_takeout_diamond: true, restaurant_auto_buy_takeout_diamond_count: 1,
+        restaurant_diamond_daily: 500, restaurant_coin_reserve: 0 });
     const good = food(3, 80043, 1004);
     for (const changes of [{ price: { id: 1004, count: 99 } }, { price: { id: 1036, count: 10 } },
         { reward_items: [{ id: 80042, count: 1 }] }]) {
@@ -296,12 +304,12 @@ test('recall refreshes study seats; a local skip does not start the host visit c
         const preview = { expected_proficiency: 2, plan_study_sec: 720, max_tuition: { id: 1034, count: 0 } };
         Object.assign(h.snapshot, {
             info: { level: 10 }, recipes: [{ recipeId: 1901003, notMastered: true }],
-            studyDispatches: [{ dispatchId: '11', status: 2 }, { status: 1 }, { status: 1 }],
+            studyDispatches: [{ dispatchId: '11', status: 2 }, { status: 3 }],
         });
         h.replies.recallStudy = { gain_result: { gained_proficiency: 2 } };
         h.replies.studyCandidates = { candidates: [{ dish_id: 1901003, total_proficiency: 1, proficiency_cap: 5, preview }] };
         h.replies.dispatchStudy = { dispatch_id: 8, preview };
-        const fresh = { ...h.snapshot, studyDispatches: [{ status: 1 }, { status: 1 }] };
+        const fresh = { ...h.snapshot, studyDispatches: [{ status: 3 }] };
         h.restaurant.getRestaurantState = async view => view === 'recipes' ? fresh : h.snapshot;
         await h.run();
         if (!recall) {
@@ -319,7 +327,7 @@ test('recall refreshes study seats; a local skip does not start the host visit c
 });
 
 function recipeHarness(options = {}) {
-    const h = harness({ restaurant_auto_research_recipe: true, ...options });
+    const h = harness({ restaurant_auto_research_recipe: true, restaurant_coin_reserve: 0, ...options });
     const recipeId = 1902004;
     h.snapshot.bag.allItems.push({ itemId: 1034, count: 1500 });
     h.snapshot.recipes = [{
