@@ -25,6 +25,7 @@
 | [宠物游历协议](pet-travel-protocol-20261212.md) | TravelService 服务名与方法名、帧结构、GetTravelInfo 字段 | 宠物功能与协议维护者 |
 | [宠物旅行 / 川蜀纪行协议清单](travel-protocols.md) | 川蜀纪行通行证 40 档、cmd 7/75/76、奖励物品与实现位置 | 活动和协议维护者 |
 | [抓包工作全流程记录](capture-workflow-20261212.md) | 抓包原理与步骤、帧落盘、错误码陷阱、换包分析、面板集成、本机代理 PAC、坑位清单 | 协议维护者、后续接手的人或 agent |
+| [Code Keeper：独立微信 / QQ Code 保活服务](code-keeper.md) | 独立进程保存微信长凭据 / 调用 NapCat 重签 QQ Code，core 启动前取新 Code，支持开发反复重启 | 用户、后端与部署维护者 |
 | [应用宝2扫码与自动续期](appstore2-implementation-outline.md) | 独立 guid 注册扫码、只滚 token 预检、掉线重连、验收与回滚（[验收手册](appstore2-acceptance.md)） | 微信登录、协议和后端维护者 |
 
 ## 维护约定

@@ -1,6 +1,7 @@
 export {};
 
 const { isWxPlatform } = require('../services/wx-login/constants');
+const { fetchCodeFromKeeper } = require('../services/code-keeper-client');
 
 interface AccountStartupDeps {
     store: any;
@@ -9,6 +10,8 @@ interface AccountStartupDeps {
     startWorker: (account: any) => boolean;
     log?: (tag: string, msg: string, extra?: any) => void;
     addAccountLog?: (action: string, msg: string, accountId?: string, accountName?: string, extra?: any) => void;
+    /** 可选：测试注入；默认读取 FARM_CODE_KEEPER_URL 请求独立 code-keeper 取新 Code。 */
+    fetchKeeperCode?: (account: any) => Promise<any>;
     /** 启动恢复的并发数；默认 2，避免串行等待多个微信换码。 */
     concurrency?: number;
 }
@@ -22,6 +25,7 @@ function createAccountStartupService(deps: AccountStartupDeps) {
     const { store, credentialStore, refreshCodeForStartup, startWorker } = deps;
     const log = typeof deps.log === 'function' ? deps.log : () => {};
     const addAccountLog = typeof deps.addAccountLog === 'function' ? deps.addAccountLog : () => {};
+    const fetchKeeperCode = typeof deps.fetchKeeperCode === 'function' ? deps.fetchKeeperCode : fetchCodeFromKeeper;
     const concurrency = Math.max(1, Math.min(4, Math.floor(Number(deps.concurrency) || 2)));
 
     function safeLog(tag: string, msg: string, extra: any = {}): void {
@@ -44,14 +48,44 @@ function createAccountStartupService(deps: AccountStartupDeps) {
     }
 
     /**
-     * 启动前准备账号：非微信账号直接沿用现有 Code；微信账号用持久化的长凭据换全新 Code。
-     * 未绑定长凭据的微信账号回退为沿用现有 Code，避免升级后旧账号或手工输入 Code 的账号
-     * 既无法自动恢复、也无法手动启动。不受被踢自动连回开关或每日预算影响，也不自己启动 Worker。
+     * 启动前准备账号：优先从独立 code-keeper 取新 Code（QQ / 微信均可）；
+     * 未配置或未绑定时回退原有逻辑：微信账号用持久化的长凭据换全新 Code，
+     * 非微信账号沿用现有 Code。未绑定长凭据的微信账号回退为沿用现有 Code，
+     * 避免升级后旧账号或手工输入 Code 的账号既无法自动恢复、也无法手动启动。
+     * 不受被踢自动连回开关或每日预算影响，也不自己启动 Worker。
      */
     async function prepareAccountForStart(accountId: unknown, options: PrepareOptions = {}): Promise<any | null> {
         const id = String(accountId || '').trim();
         const account = findAccount(id);
         if (!account) return null;
+
+        if (options.freshCode !== true) {
+            let kept: any = null;
+            try {
+                kept = await fetchKeeperCode(account);
+            } catch (error: any) {
+                kept = { ok: false, error: String(error?.message || error || '请求失败') };
+            }
+            if (kept?.ok && kept.code) {
+                const code = String(kept.code).trim();
+                if (code) {
+                    const message = `账号 ${account.name || id} 已从 code-keeper 获取新 Code`;
+                    safeLog('系统', message, { accountId: id, accountName: account.name || '', source: 'code-keeper' });
+                    safeAccountLog('keeper_code_fetch', message, id, account.name || '');
+                    return { ...account, code };
+                }
+            } else if (kept && !kept.skipped) {
+                const reason = String(kept.error || '未知错误');
+                safeAccountLog(
+                    'keeper_code_fetch_failed',
+                    `账号 ${account.name || id} 从 code-keeper 取 Code 失败：${reason}`,
+                    id,
+                    account.name || '',
+                );
+                throw new Error(`从 code-keeper 获取 Code 失败：${reason}`);
+            }
+        }
+
         if (options.freshCode === true || !isWxPlatform(account?.platform)) return account;
 
         let status: any;

@@ -101,6 +101,11 @@ function createWxKickoutRecoveryService(deps: RecoveryDeps) {
         try { addAccountLog(action, msg, accountId, accountName, extra); } catch {}
     }
 
+    /** 启用独立 code-keeper 后，微信 Code 与凭据续期由 keeper 统一持有，core 不再本地滚动 token 或自动连回，避免双写 refresh token。 */
+    function externallyManagedByKeeper(): boolean {
+        return !!String(process.env.FARM_CODE_KEEPER_URL || '').trim();
+    }
+
     function keyOf(accountId: unknown): string {
         return String(accountId || '').trim();
     }
@@ -481,6 +486,7 @@ function createWxKickoutRecoveryService(deps: RecoveryDeps) {
         const key = keyOf(accountId);
         const taskName = keepaliveTaskName(key);
         scheduler.clear(taskName);
+        if (externallyManagedByKeeper()) return false;
         if (shutdownRequested || isBlocked(key)) return false;
         let record: any;
         try { record = credentialStore.get(key); } catch { return false; }
@@ -550,6 +556,7 @@ function createWxKickoutRecoveryService(deps: RecoveryDeps) {
         const key = keyOf(accountId);
         const taskName = keepaliveTaskName(key);
         scheduler.clear(taskName);
+        if (externallyManagedByKeeper()) return false;
         if (shutdownRequested || isBlocked(key)) return false;
         let record: any;
         try { record = credentialStore.get(key); } catch { return false; }
@@ -840,6 +847,7 @@ function createWxKickoutRecoveryService(deps: RecoveryDeps) {
     }
 
     async function refreshAccountCode(accountId: string, reason = 'manual_relogin'): Promise<boolean> {
+        if (externallyManagedByKeeper()) return false;
         const result = await withCodeRefresh(accountId, reason, 'relogin');
         return result.ok && result.started;
     }
@@ -916,6 +924,7 @@ function createWxKickoutRecoveryService(deps: RecoveryDeps) {
     }
 
     function onTerminalEvent(accountId: string, kind: string, payload: any = {}): boolean {
+        if (externallyManagedByKeeper()) return false;
         const key = keyOf(accountId);
         if (kind === 'kickout') return scheduleKickoutRelogin(key, 'kickout', payload);
         // WS 400 表示旧登录态已被拒绝；普通 ws_close / heartbeat_timeout 保持既有停止策略。

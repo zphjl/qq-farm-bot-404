@@ -390,6 +390,7 @@ pnpm -C core exec tsx ../tools/audit-capture-compatibility.js <capture-dir>
 - [个人页宠物协议](docs/pet-protocols.md)
 - [口令码兑换协议与实现](docs/giftcode-20261201.md)
 - [应用宝2扫码与自动续期](docs/appstore2-implementation-outline.md)（[验收与回滚手册](docs/appstore2-acceptance.md)）
+- [Code Keeper：独立微信 / QQ Code 保活服务](docs/code-keeper.md)
 
 ## 免责声明
 

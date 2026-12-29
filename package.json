@@ -5,6 +5,8 @@
   "scripts": {
     "dev:core": "pnpm -C core dev",
     "dev:web": "pnpm -C web dev",
+    "code-keeper": "pnpm -C core code-keeper",
+    "dev:code-keeper": "pnpm -C core dev:code-keeper",
     "dev": "pnpm build:web && pnpm dev:core",
     "lint": "pnpm lint:core && pnpm lint:web",
     "lint:core": "pnpm -C core lint",
