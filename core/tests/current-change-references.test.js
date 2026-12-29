@@ -343,6 +343,9 @@ const CHANGED_PATHS = [
   'web/src/utils/runtime-log.ts',
   'web/src/views/Friends.vue',
   'web/src/views/activity-center/WinterWishPage.vue',
+  // 2026-12-28 每日零点账号错峰与餐厅菜谱状态/货币展示修复
+  'core/src/services/daily-stagger.ts',
+  'web/public/restaurant-assets/items/1004.png',
 ];
 
 test('本次改动路径清单非空且无重复', () => {

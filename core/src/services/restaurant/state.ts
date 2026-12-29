@@ -38,7 +38,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     const needBag = view === 'overview' || view === 'recipes' || view === 'personal' || view === 'mall' || view === 'warehouse';
     const needBuild = view === 'personal';
     const needMall = view === 'mall';
-    const needActivities = view === 'overview';
+    const needActivities = view === 'opening' || view === 'battlePass';
 
     const recipeResult = needRecipes ? await optional('菜谱进度', () => rpc('recipeAll')) : { ok: true, data: null };
     const employResult = needEmploy ? await optional('员工概览', () => rpc('employOverview')) : { ok: true, data: null };
@@ -138,7 +138,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
         taskError: taskResult.ok ? '' : taskResult.error,
         studyDispatches: dispatches,
         studyError: studyResult.ok ? '' : studyResult.error,
-        bag: bagResult.ok ? model.mapBag(bagResult.data, 3) : { capacity: 0, usedSlots: 0, items: [] },
+        bag: bagResult.ok ? model.mapBag(bagResult.data, 3) : { capacity: 0, usedSlots: 0, items: [], virtualItems: [], allItems: [] },
         bagError: bagResult.ok ? '' : bagResult.error,
         mall: mallResult.ok && mallResult.data
             ? { profiles: mallResult.data.profiles || [], tabs: mallResult.data.tabs || [], error: '' }
