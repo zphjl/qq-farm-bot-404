@@ -17,7 +17,7 @@ TSDK 升级，最后把抓包接进管理面板并补上本机代理（PAC）模
 | 破解出的服务 | `gamepb.travelpb.TravelService`，8 个方法 |
 | 关键发现 | GateMessage 的 `body` **未加密**，就是业务 protobuf 明文 |
 | 期间新增代码 | 帧落盘 `frame-dumper.js`、解码工具 `tools/decode-pet-travel.js`、保活会话 `tools/keepalive-session.js` |
-| 期间完成的适配 | 川蜀纪行活动（见 [川蜀纪行](sichuan-journey-20261211.md)） |
+| 期间完成的适配 | 川蜀纪行活动（见 [川蜀纪行协议清单](travel-protocols.md)） |
 | 期间完成的升级 | 客户端 `1.18.1.19_20261210` + TSDK `v3.9.0.1796996939` |
 | 期间完成的集成 | 抓包接进管理面板（`添加账号 → 抓包登录`）+ 本机代理（PAC）模式 |
 
@@ -523,7 +523,7 @@ Tauri 桌面 App / Android / iOS，在本机起定向代理取 Code 并同步到
 ## 相关文档
 
 - [宠物游历协议](pet-travel-protocol-20261212.md) —— 8 个方法与字段结构
-- [川蜀纪行活动协议](sichuan-journey-20261211.md) —— 本轮抓包期间完成的活动适配
+- [川蜀纪行协议清单](travel-protocols.md) —— 本轮抓包期间完成的活动适配
 - [TSDK Node.js 运行约定](tsdk-runtime.md) —— WASM 来源、宿主映射、ABI
 - [工具脚本](tools.md) —— 脚本索引与参数说明
 - [协议抓包检查工具](protocol-inspector.md) —— `inspect:protocol` 用法

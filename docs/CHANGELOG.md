@@ -434,7 +434,7 @@ flowchart TB
 - 手机设置 Wi-Fi 代理后打开 QQ 农场，即可自动获取登录 Code 并添加账号。
 - 支持多 IP 公布、局域网和 Tailscale 组网，面板可根据网络环境选择地址。
 - 获取 Code 的同时解析好友 GID，并在后台同步 QQ 平台好友列表。
-- 详细步骤见[抓包登录服务手册](../core/docs/capture-service.md)。
+- 详细步骤见[抓包工作全流程记录](capture-workflow-20261212.md)。
 
 ### 2026-08-03 · 土地展示重做
 

@@ -22,7 +22,7 @@
 | [个人页宠物协议](pet-protocols.md) | 图鉴状态位、激活/上场/收回、狗粮与守护记录的抓包结论 | 宠物功能维护者 |
 | [口令码兑换协议与实现](giftcode-20261201.md) | 口令码 RedeemGiftCode 抓包证据、错误码、批量兑换边界 | 后端和协议维护者 |
 | [宠物游历协议](pet-travel-protocol-20261212.md) | TravelService 服务名与方法名、帧结构、GetTravelInfo 字段 | 宠物功能与协议维护者 |
-| [川蜀纪行活动协议](sichuan-journey-20261211.md) | 通行证 40 档、cmd 7/75/76、奖励物品与实现位置 | 活动和协议维护者 |
+| [宠物旅行 / 川蜀纪行协议清单](travel-protocols.md) | 川蜀纪行通行证 40 档、cmd 7/75/76、奖励物品与实现位置 | 活动和协议维护者 |
 | [抓包工作全流程记录](capture-workflow-20261212.md) | 抓包原理与步骤、帧落盘、错误码陷阱、换包分析、面板集成、本机代理 PAC、坑位清单 | 协议维护者、后续接手的人或 agent |
 | [应用宝2扫码与自动续期](appstore2-implementation-outline.md) | 独立 guid 注册扫码、只滚 token 预检、掉线重连、验收与回滚（[验收手册](appstore2-acceptance.md)） | 微信登录、协议和后端维护者 |
 
