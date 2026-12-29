@@ -215,6 +215,7 @@ test('登录与跨日强制任务遵守邮箱时刻，同日整点只运行邮�
             assert.equal(ms, 30000);
             tick = fn;
         } }) },
+        '../services/daily-stagger': { getDailyStaggerUntilMs: () => 0, getDailyStaggerOffsetMs: () => 0, formatStaggerDuration: () => '' },
         '../services/warehouse': { openCharitySettlementGiftPacksSilently: async () => { otherRoutines += 1; } },
         '../services/share': { checkDailyShareStatus: noop },
         '../services/monthcard': { performDailyMonthCardGift: noop },
