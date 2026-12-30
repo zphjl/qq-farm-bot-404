@@ -485,3 +485,24 @@ test('设置 FARM_CODE_KEEPER_URL 后 core 停用本地微信续期与掉线自�
         else process.env.FARM_CODE_KEEPER_URL = previous;
     }
 });
+
+test('code-keeper 不可达时按 networkError 回退本地启动，不阻断 QQ 手动 Code 登录', async t => {
+    process.env.FARM_CODE_KEEPER_URL = 'http://127.0.0.1:1';
+    t.after(() => { delete process.env.FARM_CODE_KEEPER_URL; });
+    const direct = await fetchCodeFromKeeper({ id: 'qq1', name: 'QQ', platform: 'qq' });
+    assert.equal(direct.ok, false);
+    assert.equal(direct.networkError, true);
+    const logs = [];
+    const startup = createAccountStartupService({
+        store: { getAccounts: () => ({ accounts: [{ id: 'qq1', name: 'QQ', code: 'manual-fresh-code', platform: 'qq', uin: '123456789' }] }) },
+        credentialStore: { describe: () => ({ bound: false }) },
+        refreshCodeForStartup: async () => null,
+        fetchKeeperCode: fetchCodeFromKeeper,
+        startWorker: () => true,
+        log: (tag, msg) => logs.push({ tag, msg }),
+        addAccountLog: (action, msg) => logs.push({ action, msg }),
+    });
+    const prepared = await startup.prepareAccountForStart('qq1');
+    assert.equal(prepared.code, 'manual-fresh-code');
+    assert.equal(logs.some(entry => entry.action === 'keeper_code_fetch_unavailable'), true);
+});

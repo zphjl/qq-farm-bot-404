@@ -44,7 +44,9 @@ async function fetchCodeFromKeeper(account: any): Promise<any> {
         });
     } catch (error: any) {
         const reason = String(error?.message || error || '网络错误').slice(0, 200);
-        return { ok: false, error: `无法连接 code-keeper（${base}）：${reason}` };
+        // keeper 未启动/网络错误属于基础设施不可用：调用方应降级到本地逻辑
+        // （例如 QQ 手动填写的 Code），不要让它阻断账号登录。
+        return { ok: false, networkError: true, error: `无法连接 code-keeper（${base}）：${reason}` };
     }
     const payload = response?.data || {};
     const data = payload?.data;

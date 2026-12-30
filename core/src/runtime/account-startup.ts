@@ -93,7 +93,7 @@ function createAccountStartupService(deps: AccountStartupDeps) {
                     safeAccountLog('keeper_code_fetch', message, id, account.name || '');
                     return { ...account, code };
                 }
-            } else if (kept && !kept.skipped) {
+            } else if (kept && !kept.skipped && !kept.networkError) {
                 const reason = String(kept.error || '未知错误');
                 safeAccountLog(
                     'keeper_code_fetch_failed',
@@ -102,6 +102,20 @@ function createAccountStartupService(deps: AccountStartupDeps) {
                     account.name || '',
                 );
                 throw new Error(`从 code-keeper 获取 Code 失败：${reason}`);
+            } else if (kept?.networkError) {
+                // keeper 只是没启动/临时不可达：回退本地旧逻辑（微信本地凭据 / QQ 已保存 Code），
+                // 不因为可选服务离线阻断登录。
+                const reason = String(kept.error || '无法连接 code-keeper');
+                safeAccountLog(
+                    'keeper_code_fetch_unavailable',
+                    `账号 ${account.name || id} 无法使用 code-keeper，已回退本地启动逻辑：${reason}`,
+                    id,
+                    account.name || '',
+                );
+                safeLog('警告', `账号 ${account.name || id} 无法连接 code-keeper，已回退本地启动逻辑`, {
+                    accountId: id,
+                    accountName: account.name || '',
+                });
             }
         }
 
