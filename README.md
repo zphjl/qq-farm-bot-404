@@ -134,6 +134,21 @@ pnpm dev:core
 
 只运行 `pnpm dev:core` 并由后端托管页面时，应先执行一次 `pnpm build:web`。
 
+### Windows 服务管理脚本（code-keeper 与主挂机）
+
+需要分别启停 `code-keeper` 和主挂机进程时，可使用根目录 `keeper.ps1`（PowerShell）或 `keeper.bat`（CMD，双击打开菜单）：
+
+```powershell
+.\keeper.ps1 start all      # 先起 code-keeper，再起主挂机
+.\keeper.ps1 start keeper   # 只起 code-keeper
+.\keeper.ps1 start bot      # 只起主挂机
+.\keeper.ps1 stop keeper    # 只停 code-keeper
+.\keeper.ps1 stop bot       # 只停主挂机
+.\keeper.ps1 status
+```
+
+详见 [docs/code-keeper.md](docs/code-keeper.md)。
+
 ### Linux 后台脚本
 
 ```bash

@@ -420,6 +420,8 @@ test('code-keeper 相关文件与脚本契约存在', () => {
         'docs/code-keeper.md',
         'docs/README.md',
         'README.md',
+        'keeper.ps1',
+        'keeper.bat',
     ];
     for (const file of files) assert.equal(fs.existsSync(path.join(root, file)), true, `缺少 ${file}`);
     const startup = fs.readFileSync(path.join(root, 'core/src/runtime/account-startup.ts'), 'utf8');
@@ -437,6 +439,16 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(doc, /qq-miniapp-openauth/);
     assert.match(fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8'), /code-keeper\.md/);
     assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /docs\/code-keeper\.md/);
+    const keeperPs1 = fs.readFileSync(path.join(root, 'keeper.ps1'), 'utf8');
+    assert.match(keeperPs1, /function Start-KeeperService/);
+    assert.match(keeperPs1, /function Start-BotService/);
+    assert.match(keeperPs1, /function Stop-ManagedService/);
+    assert.match(keeperPs1, /api\/game-version/);
+    assert.match(keeperPs1, /function Show-Menu/);
+    const keeperBat = fs.readFileSync(path.join(root, 'keeper.bat'), 'utf8');
+    assert.match(keeperBat, /keeper\.ps1/);
+    assert.match(keeperBat, /"%~1"==""|[^%]%~1/);
+    assert.match(doc, /keeper\.ps1 start all/);
 });
 
 test('设置 FARM_CODE_KEEPER_URL 后 core 停用本地微信续期与掉线自动连回', async () => {

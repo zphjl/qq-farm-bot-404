@@ -111,7 +111,40 @@ pnpm dev:core
 
 > 设置 `FARM_CODE_KEEPER_URL` 后，core 会停用本地微信后台续期与被踢自动连回，避免 core 与 keeper 同时滚动同一份 refresh token；此时微信凭据的续期和重新取 Code 完全由 keeper 负责（掉线后重新点击启动即可向 keeper 取新 Code）。去掉该环境变量即恢复 core 本地模式。
 
-## 6. 安全与边界
+## 6. Windows 一键启停（PowerShell / CMD）
+
+仓库根目录提供 `keeper.ps1`（PowerShell）和 `keeper.bat`（CMD 封装），可分别或一起管理 `code-keeper` 与主挂机进程（`node core/client.js`）：
+
+```powershell
+# PowerShell（可只写参数组合，也可省略 --）
+.\keeper.ps1 start all       # 启动全部：先 code-keeper，健康后再起主挂机
+.\keeper.ps1 start keeper    # 只启动 code-keeper
+.\keeper.ps1 start bot       # 只启动主挂机进程
+.\keeper.ps1 stop all        # 停止全部：先主挂机，再 code-keeper（杀进程树含 Worker 子进程）
+.\keeper.ps1 stop keeper     # 只停止 code-keeper
+.\keeper.ps1 stop bot        # 只停止主挂机进程
+.\keeper.ps1 restart all
+.\keeper.ps1 status          # 查看 PID、端口、健康检查、数据目录
+.\keeper.ps1 logs keeper -Tail 40
+```
+
+```bat
+:: CMD / 双击运行（无参数会打开中文菜单）
+keeper.bat start all
+keeper.bat stop keeper
+keeper.bat status
+```
+
+脚本行为：
+
+- 后台运行时使用 `node core/dist/code-keeper/index.js serve` 与 `node core/client.js`，日志写入仓库根目录 `keeper.out.log` / `keeper.err.log` / `bot.out.log` / `bot.err.log`，PID 记录在 `keeper.pid` / `bot.pid`；
+- 缺少 `core` / `web` 构建产物时会自动执行 `pnpm -C core build:ts`、`pnpm -C web build`；
+- 启动主挂机时自动把 `FARM_CODE_KEEPER_URL` 指向本机 keeper（若环境里已显式设置则保留），并把 `CODE_KEEPER_TOKEN` 同步为 `FARM_CODE_KEEPER_TOKEN`；
+- 单独启动主挂机时若 keeper 未运行会给出警告，仍可启动但不影响独立管理；启动全部会先等 keeper 健康通过再拉起主挂机；
+- 启动前检查端口占用与已在运行实例，重复启动会直接提示已运行；停止时用 `taskkill /T /F` 清理整个进程树；
+- 支持用环境变量覆盖：`ADMIN_PORT`、`CODE_KEEPER_PORT`、`CODE_KEEPER_HOST`、`CODE_KEEPER_TOKEN`、`FARM_DATA_DIR`、`CODE_KEEPER_DATA_DIR`、`FARM_CODE_KEEPER_URL`。
+
+## 7. 安全与边界
 
 - keeper 默认只监听 `127.0.0.1`；对外暴露必须设置 `CODE_KEEPER_TOKEN`，并优先放在可信内网 / 反代之后；
 - keeper 不提供任何返回长期凭据的接口，`/status` 只给脱敏信息；
