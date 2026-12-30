@@ -16,10 +16,15 @@ import { useToastStore } from '@/stores/toast'
 
 /** 餐厅策略设置：按业务分组显示餐厅自动化开关、手动操作与自动化日志。由账号设置卡片统一保存。 */
 const model = defineModel<Record<string, any>>({ required: true })
-const { currentAccountId } = storeToRefs(useAccountStore())
+const { currentAccountId, currentAccount } = storeToRefs(useAccountStore())
 const toast = useToastStore()
-const connected = ref(true)
-const automation = computed(() => model.value)
+const connected = computed(() => !!currentAccount.value?.running)
+const automation = computed({
+  get: () => model.value,
+  set: (value) => {
+    model.value = value
+  },
+})
 const ready = computed(() => !!currentAccountId.value && !!model.value)
 const settingsLoading = ref(false)
 const error = ref('')
@@ -77,7 +82,8 @@ const GROUPS: SwitchGroup[] = [
     tone: 'amber',
     items: [
       ['restaurant_auto_use_items', '仓库有外卖道具时自动使用'],
-      ['restaurant_auto_use_decor', '仓库有餐厅装饰道具时自动摆放（大麦 / 满堂红 / 彩蝶迎宾）'],
+      ['restaurant_auto_use_decor', '仓库有餐厅装饰道具时自动摆放到自家餐厅（大麦 / 满堂红 / 彩蝶迎宾）'],
+      ['restaurant_auto_gift_decor', '自动将餐厅鲜花送给指定好友（大麦 / 满堂红 / 彩蝶迎宾，在下方选定目标）'],
     ],
   },
   {
@@ -118,12 +124,13 @@ const GROUPS: SwitchGroup[] = [
   {
     id: 'restaurant-study',
     title: '偷师学习',
-    subtitle: '每 30 分钟最多尝试一次派遣，学费和访问名单在「巡查与清洁」中设置。',
+    subtitle: '默认每 30 分钟最多尝试一次派遣；开启极速偷师后学完准点续偷。学费和访问名单在「巡查与清洁」中设置。',
     icon: 'i-carbon-education',
     tone: 'violet',
     items: [
-      ['restaurant_auto_study', '按等级优先学习未掌握的主菜'],
+      ['restaurant_auto_study', '自动偷师'],
       ['restaurant_auto_recall_study', '偷师学完自动召回（仅限已完成、未结算）'],
+      ['restaurant_auto_study_fast', '极速偷师（优先主菜，没有时选其他菜系最高等级；学完约 5 秒续偷）'],
     ],
   },
   {
@@ -207,11 +214,13 @@ async function save() {
 
 async function runAutomation() {
   const accountId = currentAccountId.value
-  if (!ready.value || busy.value || !connected.value || !automation.value.restaurant_auto_enabled)
+  if (!ready.value || busy.value || !connected.value || !automation.value.restaurant_auto_enabled || validation.value)
     return
   running.value = true
   try {
-    const res = await api.post('/api/restaurant/run-automation', {}, {
+    const res = await api.post('/api/restaurant/run-automation', {
+      automation: { ...automation.value },
+    }, {
       headers: { 'x-account-id': accountId },
       timeout: 120000,
       skipErrorToast: true,
@@ -219,10 +228,18 @@ async function runAutomation() {
     const data = res.data?.data
     if (!res.data?.ok || !data || data.ok === false)
       throw new Error(data?.error || res.data?.error || `巡查有 ${data?.failed || 1} 项失败，请查看运行日志`)
-    if (data.skipped === 'not_created' || data.skipped === 'disabled')
-      toast.info(data.skipped === 'not_created' ? '餐厅尚未创建' : '后台尚未启用自动化')
-    else
+    if (data.skipped === 'not_created' || data.skipped === 'disabled' || data.skipped === 'busy' || data.skipped === 'locked') {
+      const messages: Record<string, string> = {
+        not_created: '餐厅尚未创建',
+        disabled: '后台尚未启用自动化',
+        busy: '餐厅自动化正在执行中，请稍候',
+        locked: '餐厅场景尚未解锁',
+      }
+      toast.info(messages[data.skipped] || '本轮已跳过')
+    }
+    else {
       toast.success(`巡查完成：成功 ${data.completed || 0} 项，无变化 ${data.quiet || 0} 项，失败 ${data.failed || 0} 项`)
+    }
   }
   catch (cause) {
     toast.error(getApiErrorMessage(cause, '餐厅自动化执行失败；如修改了策略请先保存'))
@@ -274,7 +291,7 @@ async function runAutomation() {
           立即执行沿用已保存的开关和预算，手动单项操作不计入预算。
         </p>
         <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
-          <BaseButton variant="secondary" size="sm" :loading="running" :disabled="busy || dirty || pendingSave || !connected || !automation.restaurant_auto_enabled" @click="runAutomation">
+          <BaseButton variant="secondary" size="sm" :loading="running" :disabled="busy || dirty || pendingSave || !connected || !automation.restaurant_auto_enabled || !!validation" @click="runAutomation">
             立即执行一轮自动化
           </BaseButton>
           <BaseButton variant="primary" size="sm" :loading="saving" :disabled="busy || !dirty || !!validation" @click="save">

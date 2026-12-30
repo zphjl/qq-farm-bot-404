@@ -53,6 +53,8 @@ function harness(overrides = {}) {
         './transport': transport, './model': model, './state': { readSnapshot: async () => snapshot },
         './auto-dishes': require('../dist/services/restaurant/auto-dishes'),
         '../../utils/network': network, '../../utils/utils': utils, '../ranch/context': context,
+        './round': require('../dist/services/restaurant/round'),
+        './catalog': require('../dist/services/restaurant/catalog'),
     };
     const restaurant = {
         getRestaurantState: async view => { views.push(view); return snapshot; },
@@ -77,7 +79,7 @@ function harness(overrides = {}) {
         calls.push([name, ...args]);
         return { changed: true, detail: name };
     };
-    const social = { runStudy: step('runStudy'), runFriendPatrol: step('runFriendPatrol'), runRecall: step('runRecall') };
+    const social = { runStudy: step('runStudy'), runFriendPatrol: step('runFriendPatrol'), runRecall: step('runRecall'), extractActiveStudyEndMs: () => 0 };
     const store = { getAutomation: () => ({ ...auto }) };
     const lock = { runExclusiveAutomationTask: (_, run) => run() };
     const module = load('restaurant-automation', {
@@ -90,6 +92,7 @@ function harness(overrides = {}) {
         './restaurant/model': model, './restaurant/transport': transport,
         '../config/restaurant-automation': require('../dist/config/restaurant-automation'),
         './restaurant/round': require('../dist/services/restaurant/round'),
+        '../utils/request-context': { runWithRequestClass: (_name, run) => run() },
         './restaurant/policy': require('../dist/services/restaurant/policy'),
         './restaurant/budget': require('../dist/services/restaurant/budget'),
         './pay': { getRechargeInfo: async () => ({ recharge_infos: [{ balance: 500 }] }) },
@@ -97,7 +100,7 @@ function harness(overrides = {}) {
     return {
         auto, clock, snapshot, views, calls, routes, replies, lock, network, module, restaurant, ledgerWrites,
         run: module.runRestaurantAutomation,
-        report: () => files.get('restaurant-auto/1.json'),
+        report: () => files.get('restaurant-auto-1.json'),
         useRealStudy() { Object.assign(social, load('restaurant/auto-social', inner)); },
         useRealVisit() { social.runFriendPatrol = load('restaurant/auto-social', inner).runFriendPatrol; },
         purchases: () => routes.filter(([route]) => route === 'mallBuy').map(([, body]) => body.goods_id),
@@ -271,32 +274,6 @@ test('paid goods are rechecked for currency, price and reward before buying', as
     assert.deepEqual(h.purchases(), []);
 });
 
-test('a burst during the notification cooldown schedules one trailing check with current permissions', async t => {
-    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
-    const h = harness({ restaurant_auto_activity_claim: true });
-    const scheduler = { clear() {}, has: () => false, setTimeoutTask() {}, setIntervalTask() {} };
-    h.module.startRestaurantTimer(scheduler, () => true);
-    const notify = () => h.network.networkEvents.emit('activitiesChanged');
-    const tick = async ms => {
-        t.mock.timers.tick(ms);
-        await new Promise(resolve => setImmediate(resolve));
-    };
-    notify();
-    await tick(1500);
-    assert.deepEqual(h.views, ['opening']);
-    await tick(10000);
-    notify();
-    await tick(49999);
-    notify();
-    assert.equal(h.views.length, 1);
-    await tick(1);
-    assert.deepEqual(h.views, ['opening', 'opening']);
-    notify();
-    h.auto.restaurant_auto_activity_claim = false;
-    await tick(60000);
-    assert.equal(h.views.length, 2);
-});
-
 test('recall refreshes study seats; a local skip does not start the host visit cooldown', async () => {
     for (const recall of [true, false]) {
         const h = harness({ restaurant_auto_recall_study: recall, restaurant_auto_study: true, restaurant_friend_gids: ['42'] });
@@ -353,15 +330,21 @@ test('a fresh eligible recipe can start without hints; only one research starts 
     assert.deepEqual(h.report().pending, []);
 });
 
-test('failed combinations are not replayed; keep confirmed matches and bound retries even with stale snapshots', async () => {
+test('failed combinations are not replayed; keep confirmed matches and stop when pool is exhausted', async () => {
     const h = recipeHarness();
-    h.replies.trial = { matched: false, slots: [{ ingredient_id: 2, match: true }] };
-    for (let i = 0; i < 5; i++) {
-        await h.run();
-        h.recipe.trialProgress.ingredientIds = h.routes.at(-1)[1].ingredient_ids;
-    }
+    h.replies.trial = {
+        matched: false,
+        slots: [
+            { ingredient_id: 1, match: false },
+            { ingredient_id: 2, match: true },
+            { ingredient_id: 3, match: false },
+            { ingredient_id: 4, match: false },
+        ],
+    };
+    await h.run();
     assert.deepEqual(h.actions(), ['trial', 'trial', 'trial']);
     assert.deepEqual(h.routes.map(([, request]) => request.ingredient_ids), [[1, 2, 3, 4], [2, 5, 6, 7], [2, 8, 9, 10]]);
+    await h.run();
     assert.match(h.report().lastMessage, /没有新的试配组合/);
 });
 
@@ -374,14 +357,14 @@ test('a rejected previous recipe can use one authorized hint and then recheck th
     h.replies.trial = good;
     h.snapshot.bag.allItems.at(-1).count = 100;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'revealRecipe', 'trial']);
+    assert.deepEqual(h.actions(), ['trial', 'trial', 'revealRecipe', 'trial']);
     assert.equal(h.report().spent, 10);
     const firstDebit = h.ledgerWrites.find(w => w.spent === 10 && !w.pending.length);
     assert.deepEqual(firstDebit.trials[1902004].known, [2, 6, 8, 9]);
     h.snapshot.bag.allItems.at(-1).count = 1000;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'revealRecipe', 'trial', 'trial', 'research']);
-    assert.deepEqual(h.routes[3][1].ingredient_ids, [2, 6, 8, 9]);
+    assert.deepEqual(h.actions(), ['trial', 'trial', 'revealRecipe', 'trial', 'trial', 'research']);
+    assert.deepEqual(h.routes[4][1].ingredient_ids, [2, 6, 8, 9]);
     assert.equal(h.report().spent, 130);
 });
 

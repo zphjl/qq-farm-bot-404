@@ -420,13 +420,14 @@ function getDailyShareInfo(id: number): any {
     return shareInfoCache.get(id);
 }
 
-async function loginGameScene(globalSceneId: number): Promise<any> {
+async function loginGameScene(globalSceneId: number, options?: { expectedErrorCodes?: readonly number[] }): Promise<any> {
     const body = types.PlayerSceneLoginRequest.encode({ global_scene_id: globalSceneId }).finish();
-    const response = await sendMsgAsync('gamepb.globalscenepb.GlobalSceneService', 'PlayerSceneLogin', body);
+    const response = await sendMsgAsync('gamepb.globalscenepb.GlobalSceneService', 'PlayerSceneLogin', body, options);
     const scene = types.PlayerSceneLoginReply.decode(response.body);
     const data = globalSceneId === 2 ? scene.big_farm_scene_ext_data
         : globalSceneId === 3 ? scene.restaurant_scene_ext_data : scene.farm_scene_ext_data;
-    if (scene.global_scene_id !== globalSceneId || !data?.length) throw new Error('游戏场景登录回包不完整');
+    // 餐厅详情通过 restaurantpb 读取，服务端可能不下发 restaurant_scene_ext_data。
+    if (scene.global_scene_id !== globalSceneId || (globalSceneId !== 3 && !data?.length)) throw new Error('游戏场景登录回包不完整');
     userState.globalSceneId = globalSceneId;
     // 场景登录成功本身就是解锁证据：部分 QQ 扫码会话的 PlayerLogin 回包会漏掉
     // unlocked_scene_ids，这里补回缓存，避免牧场在会话期内被一直判成未解锁。
@@ -1210,10 +1211,14 @@ async function sendLogin(context: ConnectionContext, onLoginSuccess?: () => void
                 // 牧场不在列表时主动做一次场景登录探测；成功即补回解锁缓存并切回农场场景。
                 if (!userState.unlockedSceneIds.includes(2)) {
                     try {
-                        await loginGameScene(2);
+                        await loginGameScene(2, { expectedErrorCodes: [1045002] });
                         log('登录', '牧场场景未随登录下发，已通过场景登录确认解锁');
                     } catch (e: any) {
-                        logWarn('登录', `牧场场景解锁探测未通过: ${e.message}`);
+                        if (Number(e?.code) === 1045002 || /\bcode=1045002\b/.test(String(e?.message || ''))) {
+                            log('登录', '牧场场景尚未解锁');
+                        } else {
+                            logWarn('登录', `牧场场景解锁探测未通过: ${e.message}`);
+                        }
                     }
                     if (!isCurrentConnection(context)) return;
                     if (userState.globalSceneId === 2) {

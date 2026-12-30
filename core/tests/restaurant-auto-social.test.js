@@ -163,7 +163,7 @@ test('social: rotate past unreachable restaurants; verify dispatch under guard b
         if (host_gid !== '16') throw Object.assign(Error('code=1054003'), { name: 'GatewayError' });
         return { global_scene_id: 3 };
     };
-    assert.equal((await h.study()).changed, false);
+    // 新版偷师会在同一轮跳过维度不可达（1054003）的好友，继续找到可进入的 16 并直接派遣。
     assert.equal((await h.study()).changed, true);
     assert.equal(h.quotes[0].amount, 15);
     assert.equal(h.quotes[0].currency, 1034);

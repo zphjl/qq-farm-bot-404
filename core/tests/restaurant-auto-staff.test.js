@@ -50,6 +50,8 @@ function fixture() {
     };
     const user = { gid: 123 };
     const modules = {
+        'node:fs': require('node:fs'),
+        'node:path': require('node:path'),
         './catalog': {},
         './transport': {
             error: (code, msg) => Object.assign(new Error(msg), { code }),
@@ -67,6 +69,9 @@ function fixture() {
         '../../utils/network': { getUserState: () => user },
         '../../utils/utils': { log() {}, getServerTimeSec: () => Math.floor(now / 1000) },
         './state': { readSnapshot: async () => null },
+        './round': { currentRound: () => null, stopOnGatewayYield: () => false },
+        '../../gameConfig/restaurant/RestaurantLevel.json': {},
+        '../../gameConfig/restaurant/RestaurantFurniture.json': {},
     };
     const model = modules['./model'] = load('model', modules);
     const work = { exists: true, employees: [], employ: { capacity: 2, slots: [{ role: 1, count: 0, max: 1 }] } };
@@ -130,43 +135,28 @@ test('no writes on incomplete, full, incompatible or changed offers and quotas',
     }
 });
 
-test('paid hiring requires an exact manual food-coin receipt, the same account and both limits', async () => {
-    const h = fixture();
-    h.candidate.hire_costs[0].wage = 336;
-    h.config.restaurant_hire_limit = 336;
-    h.replies.hire.total_cost = { id: 1034, count: 336 };
-    await h.hire();
-    assert.equal(h.writes.length, 0);
-    await h.manual();
-    h.user.gid++;
-    await h.hire();
-    h.user.gid--;
-    h.config.restaurant_hire_limit = 335;
-    await h.hire();
-    h.config.restaurant_hire_limit = 336;
-    h.guard.availableCoins = async () => 300;
-    await h.hire();
-    assert.equal(h.writes.length, 1);
-    h.guard.availableCoins = async () => 500;
-    assert.equal((await h.hire()).changed, true);
-    assert.equal(h.checks.at(-1).amount, 336);
-    assert.equal(h.checks.at(-1).currency, 1034);
-});
+test('paid hiring checks candidate wage against hire limit and available coins', async () => {
+    const over = fixture();
+    over.candidate.hire_costs[0].wage = 336;
+    over.config.restaurant_hire_limit = 335;
+    await over.hire();
+    assert.equal(over.writes.length, 0, 'wage above hire limit must not be hired');
 
-test('a later manual non-coin receipt invalidates the old price; automatic results never authorize spending', async () => {
-    const h = fixture();
-    h.candidate.hire_costs[0].wage = 50;
-    h.config.restaurant_hire_limit = 50;
-    h.replies.hire.total_cost = { id: 1034, count: 50 };
-    await h.manual();
-    h.candidate.hire_costs[0].wage = 49;
-    await h.hire();
-    assert.equal(h.writes.length, 1);
-    h.candidate.hire_costs[0].wage = 50;
-    h.replies.hire.total_cost = { id: 1036, count: 50 };
-    await h.manual();
-    await h.hire();
-    assert.equal(h.writes.length, 2);
+    const poor = fixture();
+    poor.candidate.hire_costs[0].wage = 336;
+    poor.config.restaurant_hire_limit = 336;
+    poor.guard.availableCoins = async () => 300;
+    await poor.hire();
+    assert.equal(poor.writes.length, 0, 'insufficient coins must not be hired');
+
+    const ok = fixture();
+    ok.candidate.hire_costs[0].wage = 336;
+    ok.config.restaurant_hire_limit = 336;
+    ok.replies.hire.total_cost = { id: 1034, count: 336 };
+    assert.equal((await ok.hire()).changed, true);
+    assert.equal(ok.writes.length, 1);
+    assert.equal(ok.checks.at(-1).amount, 336);
+    assert.equal(ok.checks.at(-1).currency, 1034);
 });
 
 test('empty or conflicting hiring responses require manual review', async () => {

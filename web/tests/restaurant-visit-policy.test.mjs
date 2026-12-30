@@ -20,6 +20,7 @@ function mount() {
   const calls = []
   const imports = {
     'vue': { ...require('vue'), useModel: toRef, onBeforeUnmount() {} },
+    '@/stores/friend': { useFriendStore: () => ({ friendsAccountId: '', friends: [] }) },
     '@/api': { __esModule: true, default: { get(url, options) {
       return new Promise((resolve) => {
         calls.push({ url, options, respond: (data, partial = false) => resolve({ data: { ok: true, data, partial } }) })
@@ -57,13 +58,14 @@ test('clearing exclusions never restores an old conflicting approval; empty list
 
 test('partial cache retains selected IDs and previously received labels without rounding GIDs', async () => {
   const { state, calls, props } = mount()
-  assert.equal(calls.length, 0)
+  // 新版组件在账号确定后立即预热好友缓存，用于把数字 GID 显示成昵称。
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/friends/cache')
+  assert.equal(calls[0].options.headers['x-account-id'], '1')
   const opened = { currentTarget: { open: true } }
   state.onToggle(opened)
   state.onToggle(opened)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, '/api/friends/cache')
-  assert.equal(calls[0].options.headers['x-account-id'], '1')
   const max = '9223372036854775807'
   calls[0].respond([{ gid: max, name: 'Large' }, { gid: Number(max), name: 'Rounded' }, { gid: 12, name: 'Twelve' }])
   await nextTick()
