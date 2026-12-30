@@ -75,9 +75,9 @@ function createDataProvider(options: DataProviderOptions) {
         return (startIntent.get(String(accountId || '')) || 0) === value;
     }
 
-    async function prepareForStart(account: any, accountId: string, freshCode: boolean, failureMessage: string): Promise<any> {
+    async function prepareForStart(account: any, accountId: string, freshCode: boolean, failureMessage: string, extraOptions: any = {}): Promise<any> {
         if (typeof prepareAccountForStart !== 'function') return account;
-        const prepared = await prepareAccountForStart(accountId, { freshCode });
+        const prepared = await prepareAccountForStart(accountId, { freshCode, ...extraOptions });
         if (!prepared) throw new Error(failureMessage);
         return prepared;
     }
@@ -692,6 +692,7 @@ function createDataProvider(options: DataProviderOptions) {
                 targetId,
                 restartOptions.freshCode === true,
                 '微信账号重启前自动换 Code 失败，请检查网络或重新扫码一次',
+                { forceReconnect: true },
             );
             if (!isCurrentIntent(targetId, intent)) return true;
             if (typeof onManualStart === 'function') onManualStart(targetId);

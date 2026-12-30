@@ -1,5 +1,6 @@
 export {};
 const { createScheduler } = require('../services/scheduler');
+const { createSessionHostClient, isSessionHostConfigured } = require('../services/session-host-client');
 
 const DEFAULT_API_CALL_TIMEOUT_MS = 10000;
 // 好友现场天气需要逐个 Enter/Leave，单批最多 5 位好友；
@@ -84,6 +85,11 @@ function createWorkerManager(options: WorkerManagerOptions) {
     } = options;
     const managerScheduler = createScheduler('worker_manager');
     const useThreadRuntime = runtimeMode === 'thread' && !(processRef as any).pkg && typeof WorkerThread === 'function';
+    // 配置了 FARM_SESSION_HOST_URL 时，worker 进程由独立 session-host 托管；
+    // 主进程重启只重新接入宿主里的现有 worker，不会中断游戏连接或消耗新 Code。
+    const sessionHostClient = isSessionHostConfigured()
+        ? createSessionHostClient({ log: (message: string) => log('系统', message, { module: 'session-host' }) })
+        : null;
 
     function notifyTerminalRecovery(accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any): void {
         if (typeof onTerminalEvent !== 'function') return;
@@ -130,6 +136,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
     }
 
     function createWorkerProcess(account: any): any {
+        if (sessionHostClient) return sessionHostClient.createAdapter(account);
         if (useThreadRuntime) return createThreadWorker(account);
         return createForkWorker(account);
     }
@@ -196,7 +203,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
             log('系统', `账号 ${displayName} 进程退出 (code=${code}, signal=${signal || 'none'})`, {
                 accountId: String(account.id),
                 accountName: displayName,
-                runtimeMode: useThreadRuntime ? 'thread' : 'fork',
+                runtimeMode: sessionHostClient ? 'session-host' : (useThreadRuntime ? 'thread' : 'fork'),
             });
 
             managerScheduler.clear(`force_kill_${account.id}`);

@@ -134,20 +134,21 @@ pnpm dev:core
 
 只运行 `pnpm dev:core` 并由后端托管页面时，应先执行一次 `pnpm build:web`。
 
-### Windows 服务管理脚本（code-keeper 与主挂机）
+### Windows 服务管理脚本（code-keeper、session-host 与主挂机）
 
-需要分别启停 `code-keeper` 和主挂机进程时，可使用根目录 `keeper.ps1`（PowerShell）或 `keeper.bat`（CMD，双击打开菜单）：
+需要分别启停 `code-keeper`、`session-host` 和主挂机进程时，可使用根目录 `keeper.ps1`（PowerShell）或 `keeper.bat`（CMD，双击打开菜单）：
 
 ```powershell
-.\keeper.ps1 start all      # 先起 code-keeper，再起主挂机
+.\keeper.ps1 start all      # 依次启动 code-keeper -> session-host -> 主挂机
+.\keeper.ps1 start host     # 只起 session-host
 .\keeper.ps1 start keeper   # 只起 code-keeper
 .\keeper.ps1 start bot      # 只起主挂机
-.\keeper.ps1 stop keeper    # 只停 code-keeper
+.\keeper.ps1 stop host      # 只停 session-host
 .\keeper.ps1 stop bot       # 只停主挂机
 .\keeper.ps1 status
 ```
 
-详见 [docs/code-keeper.md](docs/code-keeper.md)。
+详见 [docs/code-keeper.md](docs/code-keeper.md) 与 [docs/session-host.md](docs/session-host.md)。
 
 ### Linux 后台脚本
 
@@ -406,6 +407,7 @@ pnpm -C core exec tsx ../tools/audit-capture-compatibility.js <capture-dir>
 - [口令码兑换协议与实现](docs/giftcode-20261201.md)
 - [应用宝2扫码与自动续期](docs/appstore2-implementation-outline.md)（[验收与回滚手册](docs/appstore2-acceptance.md)）
 - [Code Keeper：独立微信 / QQ Code 保活服务](docs/code-keeper.md)
+- [Session Host：独立保活账号 Worker 与游戏连接](docs/session-host.md)
 
 ## 免责声明
 

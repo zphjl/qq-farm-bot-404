@@ -21,7 +21,9 @@
     "inspect:cdn": "node scripts/find-cdn-resource.js",
     "code-keeper": "node dist/code-keeper/index.js",
     "dev:code-keeper": "tsx src/code-keeper/index.ts",
-    "test": "pnpm run build:ts && node --test tests/*.test.js"
+    "test": "pnpm run build:ts && node --test tests/*.test.js",
+    "session-host": "node dist/session-host/index.js",
+    "dev:session-host": "tsx src/session-host/index.ts"
   },
   "dependencies": {
     "axios": "^1.6.0",

@@ -2,6 +2,7 @@ export {};
 
 const { isWxPlatform } = require('../services/wx-login/constants');
 const { fetchCodeFromKeeper } = require('../services/code-keeper-client');
+const { isSessionActiveOnHost } = require('../services/session-host-client');
 
 interface AccountStartupDeps {
     store: any;
@@ -12,6 +13,8 @@ interface AccountStartupDeps {
     addAccountLog?: (action: string, msg: string, accountId?: string, accountName?: string, extra?: any) => void;
     /** 可选：测试注入；默认读取 FARM_CODE_KEEPER_URL 请求独立 code-keeper 取新 Code。 */
     fetchKeeperCode?: (account: any) => Promise<any>;
+    /** 可选：测试注入；默认检查 FARM_SESSION_HOST_URL 上是否已有该账号的在线 worker。 */
+    isHostSessionActive?: (account: any) => Promise<boolean>;
     /** 启动恢复的并发数；默认 2，避免串行等待多个微信换码。 */
     concurrency?: number;
 }
@@ -19,6 +22,8 @@ interface AccountStartupDeps {
 interface PrepareOptions {
     /** 账号刚通过扫码/手工输入获得全新 Code，无需再换一次。 */
     freshCode?: boolean;
+    /** 显式重启（如手动点重启）需要重新取 Code 并重启 worker，不复用宿主会话。 */
+    forceReconnect?: boolean;
 }
 
 function createAccountStartupService(deps: AccountStartupDeps) {
@@ -26,6 +31,7 @@ function createAccountStartupService(deps: AccountStartupDeps) {
     const log = typeof deps.log === 'function' ? deps.log : () => {};
     const addAccountLog = typeof deps.addAccountLog === 'function' ? deps.addAccountLog : () => {};
     const fetchKeeperCode = typeof deps.fetchKeeperCode === 'function' ? deps.fetchKeeperCode : fetchCodeFromKeeper;
+    const isHostSessionActive = typeof deps.isHostSessionActive === 'function' ? deps.isHostSessionActive : isSessionActiveOnHost;
     const concurrency = Math.max(1, Math.min(4, Math.floor(Number(deps.concurrency) || 2)));
 
     function safeLog(tag: string, msg: string, extra: any = {}): void {
@@ -58,6 +64,19 @@ function createAccountStartupService(deps: AccountStartupDeps) {
         const id = String(accountId || '').trim();
         const account = findAccount(id);
         if (!account) return null;
+
+        // 主进程重启或重复启动时，若 session-host 已持有该账号的在线 worker，
+        // 直接复用原会话，不再取新 Code（新 Code 会让宿主里的原连接失去意义）。
+        if (options.freshCode !== true && options.forceReconnect !== true) {
+            let hostActive = false;
+            try { hostActive = !!(await isHostSessionActive(account)); } catch { hostActive = false; }
+            if (hostActive) {
+                const message = `账号 ${account.name || id} 已在 session-host 运行，直接复用现有会话`;
+                safeLog('系统', message, { accountId: id, accountName: account.name || '', source: 'session-host' });
+                safeAccountLog('session_host_attach', message, id, account.name || '');
+                return { ...account };
+            }
+        }
 
         if (options.freshCode !== true) {
             let kept: any = null;
