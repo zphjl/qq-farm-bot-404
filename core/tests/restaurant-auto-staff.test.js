@@ -70,6 +70,7 @@ function fixture() {
         '../../utils/utils': { log() {}, getServerTimeSec: () => Math.floor(now / 1000) },
         './state': { readSnapshot: async () => null },
         './round': { currentRound: () => null, stopOnGatewayYield: () => false },
+        './study-targets': require('../dist/services/restaurant/study-targets'),
         '../../gameConfig/restaurant/RestaurantLevel.json': {},
         '../../gameConfig/restaurant/RestaurantFurniture.json': {},
     };

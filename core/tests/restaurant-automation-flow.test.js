@@ -55,6 +55,7 @@ function harness(overrides = {}) {
         '../../utils/network': network, '../../utils/utils': utils, '../ranch/context': context,
         './round': require('../dist/services/restaurant/round'),
         './catalog': require('../dist/services/restaurant/catalog'),
+        './study-targets': require('../dist/services/restaurant/study-targets'),
     };
     const restaurant = {
         getRestaurantState: async view => { views.push(view); return snapshot; },
