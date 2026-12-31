@@ -9,21 +9,22 @@ const { performance } = require('node:perf_hooks');
 const { CONFIG } = require('../config/config');
 const { ensureDataDir, getResourcePath } = require('../config/runtime-paths');
 const { log, logWarn } = require('./utils');
+const { isVerbose } = require('./log-throttle');
+const { createAceVm } = require('./acevm-interpreter');
 
 // 两端各自下发独立构建：
-//   QQ   v3.9.0.1798376485 / 161051 B / 354e69c4…（2026-12-28，QQEX 农场小程序解包目录
-//        1112386029_3_4063580f3fbf8e3af3e7fd0baea8c236\tsdk\tsdk.wasm，同目录 game.js
-//        内的版本串即 v3.9.0.1798376485，对应客户端 1.19.0.2_20261228）
-//   微信  v3.9.0.1798375661 / 161005 B / ab251328…（2026-12-28，1.19.0.2 微信
-//        applet/packages/wx5306c5978fdb76e4/100/__APP__.wxapkg 内 tsdk/tsdk.wasm，
-//        同包 game.js 内的版本串即 v3.9.0.1798375661，对应客户端 1.19.0.2_20261228）
+//   QQ   v3.9.0.1798627191 / 160923 B / dcd8dae1…（2026-12-31 15:46，QQEX 农场小程序
+//        解包目录 %APPDATA%\QQEX\miniapp\temps\miniapp_src\1112386029_3_ee55678c77e1422886126656feda9fe1\tsdk\tsdk.wasm，
+//        同目录 game.js 内的版本串即 v3.9.0.1798627191，对应客户端 1.19.0.10_20261228）
+//   微信  v3.9.0.1798454949 / 160877 B / 451e303b…（2026-12-29 第 102 包 game.js + tsdk/tsdk.wasm；
+//        本次未更换微信 WASM，客户端版本统一按 QQ 1.19.0.10_20261228）
 // 二进制与版本号必须成对换：version 会被写进 wasm 内部再上报，
 // 只改其一会让 ACE 初始化直接失败。
-const TSDK_VERSION = 'v3.9.0.1798376485';
-const TSDK_SHA256 = '354e69c49b7cfba706229a0adfd8aca46c235120d537913980670931c25d43d6';
+const TSDK_VERSION = 'v3.9.0.1798627191';
+const TSDK_SHA256 = 'dcd8dae1247aa7f878dee6d0948bc85a2e3525804d2dbf54ad691454511ab34d';
 const TSDK_BUILDS = Object.freeze({
     qq: { file: 'tsdk.wasm', version: TSDK_VERSION, sha256: TSDK_SHA256 },
-    wx: { file: 'tsdk-wx.wasm', version: 'v3.9.0.1798375661', sha256: 'ab251328dbf0e232e14bff51a40e8d8b6471ecb86974142de5977018ee9365fa' },
+    wx: { file: 'tsdk-wx.wasm', version: 'v3.9.0.1798454949', sha256: '451e303b1a80d2a41304d43a5f10730d729e852740aa66bb962ad9582d867cf6' },
 });
 const MINI_PROGRAM_APP_IDS = Object.freeze({
     qq: '1112386029',
@@ -95,6 +96,7 @@ interface TsdkExports {
     B: (ptr: number) => void;
     C: () => number;
     E: () => void;
+    F: (feature: number, value: number) => void;
     G: (gameId: number, appKeyPtr: number) => void;
     H: () => number;
     K: (ptr: number, count: number, type: number) => void;
@@ -102,6 +104,8 @@ interface TsdkExports {
     N: (lengthPtr: number) => number;
     O: (ptr: number, length: number) => void;
     P: () => void;
+    Q: (ptr: number) => void;
+    R: (ptr: number) => void;
     aa: (ptr: number, length: number) => number;
     ba: (ptr: number, length: number) => void;
     ca: (ptr: number, length: number) => void;
@@ -131,6 +135,7 @@ class TsdkRuntime {
     private lastUnsupportedAceVmTaskHash = '';
     private lastUnsupportedAceVmTaskBytes = 0;
     private lastUnsupportedAceVmTaskReadFailed = false;
+    private aceVmSuccessLogged = false;
 
     getDiagnostics() {
         return {
@@ -158,33 +163,149 @@ class TsdkRuntime {
     private warnOnce(key: string, message: string): void {
         if (this.warned.has(key)) return;
         this.warned.add(key);
-        logWarn('ACE', message, { event: 'tsdk_host_limitation', feature: key, ...this.getDiagnostics() });
+        const diagnostics: any = this.getDiagnostics();
+        // 宿主能力缺失是环境事实，不是每次握手都需要重新知道的事情。
+        // 保留 version/ready/sha256 用于对账，绝对路径只在排查模式下带（它每台机器都一样长）。
+        if (!isVerbose()) delete diagnostics.wasmPath;
+        // 跨实例折叠：同进程里多个账号 worker 会各报一遍，1 小时内只留一条，
+        // ready 变化（能力被真正启用/关闭）当作新信息重新报。
+        logWarn('ACE', message, {
+            event: 'tsdk_host_limitation',
+            feature: key,
+            ...diagnostics,
+            throttle: {
+                key: `tsdk_host:${diagnostics.platform}:${key}:${diagnostics.ready ? 1 : 0}`,
+                windowMs: 60 * 60 * 1000,
+            },
+        });
     }
 
-    private recordUnsupportedAceVm(ptr: number): number {
+    private readAceVmTask(ptr: number): string {
+        if (!ptr) throw new Error('Missing ACEVM task');
+        this.ensureBounds(ptr, 1);
+        const view = this.view();
+        const limit = Math.min(view.length, ptr + 65537);
+        let end = ptr;
+        while (end < limit && view[end] !== 0) end++;
+        if (end >= limit) throw new Error('ACEVM task exceeds diagnostic limit');
+        const bytes = Buffer.from(view.subarray(ptr, end));
+        this.lastUnsupportedAceVmTaskHash = crypto.createHash('sha256').update(bytes).digest('hex');
+        this.lastUnsupportedAceVmTaskBytes = end - ptr;
+        return bytes.toString('utf8');
+    }
+
+    private aceVmSendToGS(value: unknown, fast: boolean): void {
+        if (!this.exports) throw new Error('TSDK 尚未就绪');
+        const data = Buffer.from(String(value ?? ''), 'utf8');
+        const ptr = this.exports.A(data.length + 1);
+        if (!ptr) throw new Error('TSDK 分配 ACEVM 上报缓冲区失败');
+        try {
+            this.ensureBounds(ptr, data.length + 1);
+            const view = this.view();
+            view.set(data, ptr);
+            view[ptr + data.length] = 0;
+            if (fast) this.exports.R(ptr);
+            else this.exports.Q(ptr);
+        } finally {
+            this.exports.B(ptr);
+        }
+    }
+
+    private createAceVmEnvironment(): Record<string, any> {
+        const root: any = typeof globalThis !== 'undefined' ? globalThis : {};
+        const names = [
+            'AggregateError', 'Array', 'ArrayBuffer', 'AsyncFunction', 'AsyncGenerator',
+            'AsyncGeneratorFunction', 'AsyncIterator', 'atob', 'Atomics', 'BigInt', 'BigInt64Array',
+            'BigUint64Array', 'Boolean', 'btoa', 'clearInterval', 'clearTimeout', 'console', 'DataView',
+            'Date', 'decodeURI', 'decodeURIComponent', 'document', 'encodeURI', 'encodeURIComponent',
+            'Error', 'escape', 'fetch', 'FinalizationRegistry', 'Float16Array', 'Float32Array',
+            'Float64Array', 'Function', 'Generator', 'GeneratorFunction', 'Headers', 'history',
+            'HTMLElement', 'Infinity', 'Int16Array', 'Int32Array', 'Int8Array', 'InternalError', 'Intl',
+            'isFinite', 'isNaN', 'Iterator', 'JSON', 'location', 'Map', 'Math', 'NaN', 'navigator',
+            'Node', 'Number', 'Object', 'parseFloat', 'parseInt', 'performance', 'Promise', 'Proxy',
+            'RangeError', 'ReferenceError', 'Reflect', 'RegExp', 'Request', 'Response', 'Set',
+            'setInterval', 'setTimeout', 'SharedArrayBuffer', 'SharedWorker', 'String', 'Symbol',
+            'SyntaxError', 'Temporal', 'TextDecoder', 'TextEncoder', 'tt', 'TypedArray', 'TypeError',
+            'Uint16Array', 'Uint32Array', 'Uint8Array', 'Uint8ClampedArray', 'undefined', 'unescape',
+            'URIError', 'URL', 'URLPattern', 'WeakMap', 'WeakRef', 'WeakSet', 'WebSocket', 'window',
+            'Worker', 'wx', 'WXWebAssembly', 'XMLDocument', 'XMLHttpRequest',
+        ];
+        const env: Record<string, any> = {};
+        for (const name of names) {
+            env[name] = root[name];
+        }
+        const bridge = {
+            version: '0.1.1',
+            sendToGS: (value: unknown) => this.aceVmSendToGS(value, false),
+            quickSendToGS: (value: unknown) => this.aceVmSendToGS(value, true),
+            setFeatureSwitch: (feature: unknown, value: unknown) => {
+                const featureId = Number.isFinite(Number(feature)) ? Math.trunc(Number(feature)) : 0;
+                const grayValue = Math.max(0, Math.min(100, Number(value) || 0));
+                this.exports?.F(featureId, grayValue);
+                return true;
+            },
+        };
+        env.tsdkapi = bridge;
+        // Mini-game globals are read through `globalThis` in tasks; keep that view inside the sandbox.
+        env.globalThis = env;
+        return env;
+    }
+
+    private executeAceVm(ptr: number): number {
         this.unsupportedAceVmCalls += 1;
         this.lastUnsupportedAceVmAt = Date.now();
         this.lastUnsupportedAceVmTaskHash = '';
         this.lastUnsupportedAceVmTaskBytes = 0;
         this.lastUnsupportedAceVmTaskReadFailed = false;
+        let taskText: string;
         try {
-            // The official ABI takes a NUL-terminated task. Hash the original
-            // bytes, without decoding, executing, retaining or logging the task.
-            if (!ptr) throw new Error('Missing ACEVM task');
-            this.ensureBounds(ptr, 1);
-            const view = this.view();
-            const limit = Math.min(view.length, ptr + 65537);
-            let end = ptr;
-            while (end < limit && view[end] !== 0) end++;
-            if (end >= limit) throw new Error('ACEVM task exceeds diagnostic limit');
-            this.lastUnsupportedAceVmTaskHash = crypto.createHash('sha256').update(view.subarray(ptr, end)).digest('hex');
-            this.lastUnsupportedAceVmTaskBytes = end - ptr;
+            taskText = this.readAceVmTask(ptr);
         } catch {
-            // Diagnostics must not turn an unsupported call into a WASM trap.
+            // Malformed pointer/buffer must never turn into a WASM trap.
             this.lastUnsupportedAceVmTaskReadFailed = true;
+            this.warnOnce('acevm', '服务端触发 ACEVM 检查，但当前宿主读取任务失败；请保留掉线诊断');
+            return 0;
         }
-        this.warnOnce('acevm', '服务端触发 ACEVM 检查，但当前宿主未执行该任务，返回失败状态；请保留掉线诊断');
-        return 0;
+        try {
+            const parsed = JSON.parse(taskText);
+            const constants = parsed && typeof parsed === 'object' ? parsed.constants : null;
+            if (
+                !parsed || typeof parsed !== 'object'
+                || typeof parsed.opcode !== 'string' || !parsed.opcode
+                || !constants || typeof constants !== 'object'
+                || !Array.isArray(constants.base)
+            ) {
+                throw new Error('ACEVM 任务格式不完整');
+            }
+            const base = constants.base.slice();
+            const fixture = constants.fixture && typeof constants.fixture === 'object'
+                ? constants.fixture as Record<string, unknown>
+                : {};
+            for (const [key, value] of Object.entries(fixture)) {
+                const index = Number.parseInt(key, 10);
+                if (
+                    !Number.isInteger(index) || index < 0 || index >= base.length
+                    || typeof value !== 'string'
+                    || !['undefined', 'Infinity', '-Infinity'].includes(value)
+                ) {
+                    throw new Error('ACEVM fixture 无效');
+                }
+                if (value === 'undefined') base[index] = undefined;
+                else if (value === 'Infinity') base[index] = Infinity;
+                else base[index] = -Infinity;
+            }
+            const env = this.createAceVmEnvironment();
+            const factory = createAceVm();
+            factory(parsed.opcode, parsed.strict)(-1, [], env, base, undefined)();
+            if (!this.aceVmSuccessLogged) {
+                this.aceVmSuccessLogged = true;
+                log('ACE', 'ACEVM 检查任务已执行');
+            }
+            return 1;
+        } catch (e: any) {
+            this.warnOnce('acevm-error', `ACEVM 检查任务执行失败: ${e && e.name ? e.name : 'Error'}；请保留掉线诊断`);
+            return 0;
+        }
     }
 
     private view(): Uint8Array {
@@ -275,7 +396,7 @@ class TsdkRuntime {
                     return this.writeCString(stack, ptr, capacity) ? Buffer.byteLength(stack, 'utf8') + 1 : 0;
                 },
                 d: (ptr: number, capacity: number) => this.writeCString(TSDK_BUILDS[this.hostProfile.platform].version, ptr, capacity),
-                e: (ptr: number) => this.recordUnsupportedAceVm(ptr),
+                e: (ptr: number) => this.executeAceVm(ptr),
                 f: () => this.warnOnce('sensors', 'Node.js 环境不提供触摸和陀螺仪数据'),
                 g: (filePtr: number, outputPtr: number, capacity: number, encodingPtr: number) => {
                     try {
@@ -384,7 +505,7 @@ class TsdkRuntime {
             this.exports = instance.exports as unknown as TsdkExports;
             this.memory = this.exports.w;
             if (!(this.memory instanceof WebAssembly.Memory)) throw new Error('TSDK memory 导出不兼容');
-            for (const name of ['x', 'y', 'A', 'B', 'E', 'G', 'H', 'M', 'N', 'O', 'P', 'aa', 'ba', 'ca', 'fa']) {
+            for (const name of ['x', 'y', 'A', 'B', 'E', 'F', 'G', 'H', 'M', 'N', 'O', 'P', 'Q', 'R', 'aa', 'ba', 'ca', 'fa']) {
                 if (typeof (this.exports as any)[name] !== 'function') throw new Error(`TSDK 缺少导出: ${name}`);
             }
 
