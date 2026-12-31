@@ -21,6 +21,7 @@ function mount() {
   const imports = {
     'vue': { ...require('vue'), useModel: toRef, onBeforeUnmount() {} },
     '@/stores/friend': { useFriendStore: () => ({ friendsAccountId: '', friends: [] }) },
+    '@/stores/restaurant': { useRestaurantStore: () => ({ state: null }) },
     '@/api': { __esModule: true, default: { get(url, options) {
       return new Promise((resolve) => {
         calls.push({ url, options, respond: (data, partial = false) => resolve({ data: { ok: true, data, partial } }) })
@@ -56,11 +57,11 @@ test('clearing exclusions never restores an old conflicting approval; empty list
   assert.equal(props.modelValue.restaurant_auto_study, false)
 })
 
-test('partial cache retains selected IDs and previously received labels without rounding GIDs', async () => {
+test('friend cache labels keep 64-bit GIDs exact and refresh labels from fresh rows', async () => {
   const { state, calls, props } = mount()
   // 新版组件在账号确定后立即预热好友缓存，用于把数字 GID 显示成昵称。
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, '/api/friends/cache')
+  assert.equal(calls[0].url, '/api/restaurant/friends')
   assert.equal(calls[0].options.headers['x-account-id'], '1')
   const opened = { currentTarget: { open: true } }
   state.onToggle(opened)
@@ -71,16 +72,18 @@ test('partial cache retains selected IDs and previously received labels without 
   await nextTick()
   state.onToggle(opened)
   assert.equal(calls.length, 1)
+  assert.equal(state.labels.value.has(String(Number(max))), false)
+  assert.ok(state.labels.value.get(max).includes('Large'))
   state.update(false, ['12', max, max, '9223372036854775808', '13'])
   assert.deepEqual(props.modelValue.restaurant_friend_gids, ['12', max])
   const pending = state.loadCache()
-  calls[1].respond([{ gid: '45', name: 'Other' }], true)
+  calls[1].respond([{ gid: '45', name: 'Other' }])
   await pending
   assert.equal(state.labels.value.has(String(Number(max))), false)
-  assert.ok(state.labels.value.get(max).includes('Large'))
-  assert.equal(state.labels.value.has('45'), true)
+  assert.equal(state.labels.value.has(max), false)
+  assert.ok(state.labels.value.get('45').includes('Other'))
   assert.deepEqual(props.modelValue.restaurant_friend_gids, ['12', max])
-  assert.match(state.hint.value, /部分/)
+  assert.equal(state.hint.value, '')
 })
 
 test('disabled controls and late responses cannot overwrite a different account', async () => {

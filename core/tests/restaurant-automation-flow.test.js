@@ -56,6 +56,7 @@ function harness(overrides = {}) {
         './round': require('../dist/services/restaurant/round'),
         './catalog': require('../dist/services/restaurant/catalog'),
         './study-targets': require('../dist/services/restaurant/study-targets'),
+        './friend-roster': { getCachedRestaurantFriends: () => [] },
     };
     const restaurant = {
         getRestaurantState: async view => { views.push(view); return snapshot; },

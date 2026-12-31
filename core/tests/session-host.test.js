@@ -210,6 +210,8 @@ test('worker-manager can run workers through session-host and reconnect after ma
         assert.deepEqual(echoed2, { args: ['reconnected'] });
         second.manager.stopWorker(account.id);
         await waitFor(() => h.hostServer.listSessions().length === 0);
+        // 会话在 host 侧移除后，exit 事件经 SSE 异步回传，manager 再清理 worker 引用。
+        await waitFor(() => second.workers[account.id] === undefined);
         assert.equal(second.workers[account.id], undefined);
     } finally {
         if (first.workers[account.id]) first.manager.stopWorker(account.id);

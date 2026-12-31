@@ -109,19 +109,23 @@ test('restaurant settings save typed partial fields per account without touching
     const defaultConfig = getAutomation(id);
     assert.equal(defaultConfig.restaurant_interval_minutes, 30);
     assert.equal(defaultConfig.restaurant_auto_enabled, false);
-    assert.equal(defaultConfig.restaurant_allow_stock_loss, false);
+    // 新默认：直接换菜会按美食金币全额返还剩余库存，默认收益优先且允许换菜。
+    assert.equal(defaultConfig.restaurant_inventory_first, false);
+    assert.equal(defaultConfig.restaurant_allow_stock_loss, true);
     assert.equal(defaultConfig.restaurant_auto_buy_takeout_diamond, false);
     const update = automation => applyConfigSnapshot({ automation }, { accountId: id, persist: false });
     update({ restaurant_interval_minutes: 5, restaurant_restock_threshold: 0, restaurant_quiet_start: '23:05',
         restaurant_friend_gids: ['12', '38'], restaurant_hire_roles: [2], restaurant_dish_strategy: 'profit' });
     update({ restaurant_auto_restock: true, restaurant_inventory_first: false });
+    assert.equal(getAutomation(id).restaurant_allow_stock_loss, true);
+    update({ restaurant_allow_stock_loss: false });
     assert.equal(getAutomation(id).restaurant_allow_stock_loss, false);
     update({ restaurant_allow_stock_loss: 'true' });
     assert.equal(getAutomation(id).restaurant_allow_stock_loss, false);
     update({ restaurant_allow_stock_loss: true });
     const stored = getAutomation(id);
     assert.equal(stored.restaurant_allow_stock_loss, true);
-    assert.equal(getAutomation('other-restaurant').restaurant_allow_stock_loss, false);
+    assert.equal(getAutomation('other-restaurant').restaurant_allow_stock_loss, true);
     assert.equal(stored.restaurant_auto_restock, true);
     assert.equal(stored.restaurant_interval_minutes, 5);
     assert.equal(stored.restaurant_restock_threshold, 0);

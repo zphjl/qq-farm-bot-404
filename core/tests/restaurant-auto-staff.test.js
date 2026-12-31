@@ -30,12 +30,12 @@ function fixture() {
     const candidate = { cfg_id: 16, target: { name: '厨师', source: 1 }, state: 1, working_job: 1,
         hire_costs: [{ tier_id: 1, hire_sec: 21600, wage: 0 }] };
     const employer = { max_staffs: 2, quotas: [{ job: 1, count: 0, max: 1 }], staffs: [] };
-    const record = { employment_id: '9007199254740999', end_at: now - 1000, claimed_at: 0,
+    const record = { employment_id: '9007199254740999', end_at: now - 120000, claimed_at: 0,
         claimable_rewards: [{ id: 1034, count: 15 }] };
     const replies = {
         employOverview: { employer_state: employer },
         candidates: { candidates: [candidate] },
-        records: { records: [record] },
+        records: { records: [record], pending_rewards: [{ id: 1034, count: 15 }] },
         hire: { results: [{ code: 0, source: 1, staff: { staff_id: 7, job: 1, cfg_id: 16, end_at: now + 21600000 } }] },
         claimWage: { employment_ids: [record.employment_id], wage: { id: 1034, count: 15 } },
     };
@@ -71,6 +71,7 @@ function fixture() {
         './state': { readSnapshot: async () => null },
         './round': { currentRound: () => null, stopOnGatewayYield: () => false },
         './study-targets': require('../dist/services/restaurant/study-targets'),
+        './friend-roster': { getCachedRestaurantFriends: () => [] },
         '../../gameConfig/restaurant/RestaurantLevel.json': {},
         '../../gameConfig/restaurant/RestaurantFurniture.json': {},
     };
@@ -81,7 +82,11 @@ function fixture() {
             assert.equal(view, 'work');
             return {
                 ...work, candidates: replies.candidates.candidates.map(model.mapCandidate),
-                employ: { ...work.employ, records: model.mapEmploymentRecords(replies.records) },
+                employ: {
+                    ...work.employ,
+                    records: model.mapEmploymentRecords(replies.records),
+                    pendingRewards: model.mapItemChanges(replies.records.pending_rewards || []),
+                },
             };
         },
         operateRestaurant: load('actions', modules).operate,
