@@ -123,11 +123,12 @@ test('偷师、访客餐厅、装修与任务协议字段可编码/解码', asyn
     assert.equal(Number(candidates.candidates[0].preview.max_tuition.count), 600);
 
     const dispatches = roundTrip(ns, 'GetStudyDispatchesReply', {
-        records: [{ dispatch_id: 1, state: 1, host_gid: '1218027757', dish_id: 1901003, learned_sec: 15, plan_study_sec: 720, expected_proficiency: 2 }],
+        records: [{ dispatch_id: 1, state: 1, host_gid: '1218027757', dish_id: 1901003, learned_sec: 15, plan_study_sec: 720, expected_proficiency: 2, host_type: 1 }],
     });
     assert.equal(Number(dispatches.records[0].dispatch_id), 1);
     assert.equal(String(dispatches.records[0].host_gid), '1218027757');
     assert.equal(Number(dispatches.records[0].plan_study_sec), 720);
+    assert.equal(Number(dispatches.records[0].host_type), 1);
 
     const visitor = roundTrip(ns, 'GetRestaurantVisitorViewReply', {
         restaurant: {
@@ -378,8 +379,7 @@ test('餐厅活动子字段 122 内部子字段 wire type 冲突时按字段降�
             state: 2,
             reached: true,
             claimable: true,
-            free_reward: [{ id: 1036, count: 30 }],
-            reward: [{ id: 1034, count: 500 }],
+            reward: [{ id: 1036, count: 30 }],
         }],
     }).finish();
 
@@ -466,7 +466,8 @@ test('餐厅活动子字段 122 内部子字段 wire type 冲突时按字段降�
         assert.equal(mapped.battlePass?.tiers.length, 1);
         assert.equal(mapped.battlePass?.tiers[0].tierId, 7);
         assert.equal(mapped.battlePass?.tiers[0].groupId, 2);
-        assert.equal(mapped.battlePass?.tiers[0].canClaim, true);
+        assert.equal(mapped.battlePass?.tiers[0].serverClaimable, true);
+        assert.equal(mapped.battlePass?.tiers[0].canClaim, false, '未解锁的进阶组即使服务端标记可领也不能误判');
     } finally {
         network.sendMsgAsync = originalSend;
     }
@@ -576,4 +577,208 @@ test('BuildRedDot 的皮肤 ID 是 64 位（11 位十进制），uint32 会抛 i
     const dot = ns.lookupType('BuildRedDot').decode(raw);
     assert.deepEqual(dot.unlocked_furniture_ids.map(String), furnitureIds);
     assert.deepEqual(dot.unlocked_skin_ids.map(String), skinIds);
+});
+
+test('core/src/services/restaurant/model.ts mapOfflineSettlement 与 mapRestaurant 正确映射非空与全零离线结算', () => {
+    const model = require('../dist/services/restaurant/model');
+
+    assert.equal(model.mapOfflineSettlement(null), null);
+    assert.equal(model.mapOfflineSettlement(undefined), null);
+    assert.equal(model.mapOfflineSettlement({
+        offline_seconds: 0,
+        started_at_ms: 0,
+        main_sold_count: 0,
+        side_sold_count: 0,
+        coin: 0,
+        exp: 0,
+    }), null);
+
+    const mapped = model.mapOfflineSettlement({
+        offline_seconds: 1800,
+        started_at_ms: 1735600000000,
+        main_sold_count: 12,
+        side_sold_count: 8,
+        coin: 3450,
+        exp: 220,
+    });
+    assert.deepEqual(mapped, {
+        offlineSeconds: 1800,
+        startedAtMs: 1735600000000,
+        mainSoldCount: 12,
+        sideSoldCount: 8,
+        coin: 3450,
+        exp: 220,
+    });
+
+    const restWithSettlement = model.mapRestaurant({
+        profile: { name: '测试餐厅', level: 5 },
+        offline_settlement: {
+            offline_seconds: 600,
+            started_at_ms: 1735601000000,
+            main_sold_count: 3,
+            side_sold_count: 2,
+            coin: 800,
+            exp: 50,
+        },
+    });
+    assert.deepEqual(restWithSettlement.offlineSettlement, {
+        offlineSeconds: 600,
+        startedAtMs: 1735601000000,
+        mainSoldCount: 3,
+        sideSoldCount: 2,
+        coin: 800,
+        exp: 50,
+    });
+
+    const restEmpty = model.mapRestaurant({ profile: { name: '测试餐厅', level: 5 } });
+    assert.equal(restEmpty.offlineSettlement, null);
+});
+
+test('core/src/services/restaurant/state.ts 按账号内存缓存最近一次离线结算且换号不串号', async () => {
+    const { loadProto, types } = require('../dist/utils/proto');
+    const network = require('../dist/utils/network');
+    const state = require('../dist/services/restaurant/state');
+    const transport = require('../dist/services/restaurant/transport');
+    await loadProto();
+
+    const originalSend = network.sendMsgAsync;
+    const originalGetUserState = network.getUserState;
+    const originalAccountId = process.env.FARM_ACCOUNT_ID;
+
+    let currentGid = 10001;
+    let currentSettlement = {
+        offline_seconds: 900,
+        started_at_ms: 1735602000000,
+        main_sold_count: 6,
+        side_sold_count: 4,
+        coin: 1200,
+        exp: 90,
+    };
+
+    transport.resetOfflineSettlementCache();
+    process.env.FARM_ACCOUNT_ID = 'acc-a';
+    network.getUserState = () => ({ gid: currentGid, globalSceneId: 3, unlockedSceneIds: [1, 3] });
+    network.sendMsgAsync = async (service, method) => {
+        if (method === 'GetRestaurant') {
+            const payload = {
+                restaurant: {
+                    profile: { name: '我的餐厅', level: 10 },
+                    business_forecast: { orders_per_hour: 24, coin_per_hour: 4000, exp_per_hour: 200 },
+                    ...(currentSettlement ? { offline_settlement: currentSettlement } : {}),
+                },
+            };
+            return { body: types.RestaurantGetRestaurantReply.encode(types.RestaurantGetRestaurantReply.fromObject(payload)).finish() };
+        }
+        return { body: Buffer.alloc(0) };
+    };
+
+    try {
+        // 第 1 次拉取含非空离线结算
+        const first = await state.readSnapshot('personal');
+        assert.equal(first.offlineSettlement.coin, 1200);
+        assert.equal(first.lastOfflineSettlement.coin, 1200);
+        assert.equal(first.lastOfflineSettlement.mainSoldCount, 6);
+        assert.ok(first.lastOfflineSettlement.settledAtMs > 0);
+        const firstSettledAt = first.lastOfflineSettlement.settledAtMs;
+
+        // 第 2 次连续刷新 offline_settlement 为空，仍保留最近一次非空结算
+        currentSettlement = null;
+        const second = await state.readSnapshot('personal');
+        assert.equal(second.offlineSettlement, null);
+        assert.equal(second.lastOfflineSettlement.coin, 1200);
+        assert.equal(second.lastOfflineSettlement.settledAtMs, firstSettledAt);
+
+        // 第 3 次收到新的非空离线结算，缓存更新
+        currentSettlement = {
+            offline_seconds: 1200,
+            started_at_ms: 1735605000000,
+            main_sold_count: 9,
+            side_sold_count: 5,
+            coin: 2100,
+            exp: 150,
+        };
+        const third = await state.readSnapshot('personal');
+        assert.equal(third.offlineSettlement.coin, 2100);
+        assert.equal(third.lastOfflineSettlement.coin, 2100);
+        assert.equal(third.lastOfflineSettlement.mainSoldCount, 9);
+
+        // 切换账号后不串号，新账号无结算记录返回 null
+        process.env.FARM_ACCOUNT_ID = 'acc-b';
+        currentGid = 20002;
+        currentSettlement = null;
+        const otherAccount = await state.readSnapshot('personal');
+        assert.equal(otherAccount.offlineSettlement, null);
+        assert.equal(otherAccount.lastOfflineSettlement, null);
+
+        // 重置缓存后原账号也清空
+        transport.resetOfflineSettlementCache();
+        process.env.FARM_ACCOUNT_ID = 'acc-a';
+        currentGid = 10001;
+        const afterReset = await state.readSnapshot('personal');
+        assert.equal(afterReset.lastOfflineSettlement, null);
+    } finally {
+        transport.resetOfflineSettlementCache();
+        network.sendMsgAsync = originalSend;
+        network.getUserState = originalGetUserState;
+        if (originalAccountId === undefined) delete process.env.FARM_ACCOUNT_ID;
+        else process.env.FARM_ACCOUNT_ID = originalAccountId;
+    }
+});
+
+test('core/src/proto/friendpb.proto 支持场景 3 餐厅好友的 host_type(11) 与 restaurant.brief(101.1) 解码', async () => {
+    const protoDir = path.join(__dirname, '../src/proto');
+    const root = new protobuf.Root();
+    await root.load([
+        path.join(protoDir, 'avatarframepb.proto'),
+        path.join(protoDir, 'weatherpb.proto'),
+        path.join(protoDir, 'corepb.proto'),
+        path.join(protoDir, 'restaurantpb.proto'),
+        path.join(protoDir, 'friendpb.proto'),
+    ], { keepCase: true });
+    const GetAllReply = root.lookupType('gamepb.friendpb.GetAllReply');
+    const encoded = GetAllReply.encode(GetAllReply.create({
+        game_friends: [
+            {
+                gid: 29309,
+                name: '小汤',
+                avatar_url: 'gui/texture/common/img_botHead2/spriteFrame',
+                level: 38,
+                host_type: 1,
+                restaurant: {
+                    brief: {
+                        name: '小汤',
+                        level: 38,
+                        exp: 23304900,
+                        cuisine_id: 2,
+                        character_id: 2,
+                        build_level: 1,
+                        build_score: 3283,
+                        coin: 25179,
+                    },
+                },
+            },
+            {
+                gid: 1035529339,
+                name: '阿伟',
+                avatar_url: 'https://example.invalid/avatar',
+                restaurant: {
+                    brief: {
+                        name: '新和联社',
+                        level: 41,
+                        cuisine_id: 3,
+                    },
+                },
+            },
+        ],
+    })).finish();
+    const decoded = GetAllReply.toObject(GetAllReply.decode(encoded), { longs: Number });
+    assert.equal(decoded.game_friends.length, 2);
+    assert.equal(decoded.game_friends[0].gid, 29309);
+    assert.equal(decoded.game_friends[0].host_type, 1);
+    assert.equal(decoded.game_friends[0].restaurant.brief.level, 38);
+    assert.equal(decoded.game_friends[0].restaurant.brief.cuisine_id, 2);
+    assert.equal(decoded.game_friends[1].gid, 1035529339);
+    assert.equal(decoded.game_friends[1].host_type || 0, 0);
+    assert.equal(decoded.game_friends[1].restaurant.brief.level, 41);
+    assert.equal(decoded.game_friends[1].restaurant.brief.cuisine_id, 3);
 });

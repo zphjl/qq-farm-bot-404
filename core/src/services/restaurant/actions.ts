@@ -4,7 +4,8 @@ const { rpc, inScene, error } = require('./transport');
 const { currentRound, stopOnGatewayYield } = require('./round');
 const { readSnapshot } = require('./state');
 const model = require('./model');
-const { activeStudyTaskTargets } = require('./study-targets');
+const { activeStudyTaskTargets, isBotAvatarUrl } = require('./study-targets');
+const { getCachedRestaurantFriends } = require('./friend-roster');
 const { log, logWarn } = require('../../utils/utils');
 
 /**
@@ -36,6 +37,8 @@ const LABELS: Record<string, string> = {
     hire: '雇佣员工',
     changeStaffJob: '调整员工岗位',
     rebalanceStaffJobs: '按灶台配比调整员工岗位',
+    previewDismissStaff: '预览解雇员工',
+    dismissStaff: '解雇员工',
     cleanTrash: '清理餐厅垃圾',
     cleanSocialItems: '清理餐厅社交物品',
     processOrders: '处理餐厅订单',
@@ -74,10 +77,28 @@ function hostTypeValue(value: any): number {
     return Number.isSafeInteger(n) && n >= 0 && n <= 10 ? n : 0;
 }
 
-/** 手动查看任务机器人时，即使调用方未显式传 host_type，也从当前餐厅任务识别。 */
+function errorCode(cause: any): number {
+    return Number(cause?.code) || Number(String(cause?.message || cause || '').match(/code=(\d+)/)?.[1] || 0);
+}
+
+function isBotFriendGid(gid: string): boolean {
+    try {
+        const cached = getCachedRestaurantFriends().find((f: any) => String(f?.gid || '') === gid);
+        if (cached) return Number(cached.hostType || 0) > 0 || isBotAvatarUrl(cached.avatarUrl);
+        const match = model.mapFriends().find((f: any) => String(f?.gid || '') === gid);
+        return Boolean(match && isBotAvatarUrl(match.avatarUrl));
+    } catch {
+        return false;
+    }
+}
+
+/** 手动查看机器人好友或任务机器人时，即使调用方未显式传 host_type（或传 0），也自动识别为 host_type=1。 */
 async function resolveVisitHostType(payload: any, gid: string): Promise<number> {
-    if (Object.hasOwn(payload, 'hostType') || Object.hasOwn(payload, 'host_type'))
-        return hostTypeValue(payload.hostType ?? payload.host_type);
+    if (Object.hasOwn(payload, 'hostType') || Object.hasOwn(payload, 'host_type')) {
+        const explicit = hostTypeValue(payload.hostType ?? payload.host_type);
+        if (explicit > 0) return explicit;
+    }
+    if (isBotFriendGid(gid)) return 1;
     try {
         const reply = await rpc('tasks', { global_scene_id: 3 });
         if (activeStudyTaskTargets(model.mapTasks(reply)).some((target: any) => target.gid === gid)) return 1;
@@ -199,7 +220,9 @@ async function operate(action: string, input: any = {}): Promise<any> {
         let recipeHint: any = null;
         let trialResult: any = null;
         let previewResign: any = null;
+        let previewDismissStaff: any = null;
         let trustCheck: any = null;
+        let restockResult: any = null;
 
         switch (action) {
         case 'create': {
@@ -299,6 +322,15 @@ async function operate(action: string, input: any = {}): Promise<any> {
             const restaurant = raw?.restaurant;
             const slots = model.mapSlots(restaurant?.dish_slots);
             if (!slots.length) throw error('RESTAURANT_NO_SLOTS', '未读取到菜品槽位');
+            const findRestockedSlot = (reply: any, targetSlotId: number, targetDishId: number, beforeStock: number, fallbackMax: number) => {
+                const matched = (reply?.slots || []).find((row: any) =>
+                    Number(row.slot_id) === targetSlotId && Number(row.dish_id) === targetDishId);
+                if (!matched) return null;
+                const afterStock = model.num(matched.remaining);
+                const afterMaxStock = model.num(matched.capacity) || fallbackMax;
+                const added = afterStock - beforeStock;
+                return { afterStock, afterMaxStock, added };
+            };
             const all = payload.all === true;
             if (all) {
                 const targets = slots.filter(s => s.active && s.dishId > 0 && s.maxStock > 0 && s.stock < s.maxStock);
@@ -312,6 +344,11 @@ async function operate(action: string, input: any = {}): Promise<any> {
                         const reply = await rpc('restock', {
                             slot: { slot_id: target.slotId, dish_id: target.dishId, count },
                         }, true);
+                        const confirmed = findRestockedSlot(reply, target.slotId, target.dishId, target.stock, target.maxStock);
+                        if (!confirmed || confirmed.added <= 0) {
+                            failures.push(`${target.dishName || `槽位 ${target.slotId}`}：补货后库存未确认`);
+                            continue;
+                        }
                         costs = mergeRewards([...costs, ...snapshotCosts(reply)]);
                         done += 1;
                     } catch (cause: any) {
@@ -336,12 +373,24 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 ? remaining : intValue(payload.count, '补货数量', 1, remaining);
             const count = Math.min(requested, remaining);
             const reply = await rpc('restock', { slot: { slot_id: slot.slotId, dish_id: slot.dishId, count } }, true);
-            const increased = (reply.slots || []).some((row: any) =>
-                Number(row.slot_id) === slotId && Number(row.dish_id) === slot.dishId && Number(row.remaining) > slot.stock);
-            if (!increased) throw Object.assign(error('RESTAURANT_STOCK_UNKNOWN', '补货后库存未确认，请核对'), { outcomeUnknown: true });
+            const confirmed = findRestockedSlot(reply, slotId, slot.dishId, slot.stock, slot.maxStock);
+            if (!confirmed || confirmed.added <= 0)
+                throw Object.assign(error('RESTAURANT_STOCK_UNKNOWN', '补货后库存未确认，请核对'), { outcomeUnknown: true });
             costs = snapshotCosts(reply);
-            completed = count;
-            notice = `已为 ${slot.dishName} 补货 ${count} 份${costs.length ? `，消耗 ${costText(costs)}` : ''}`;
+            completed = confirmed.added;
+            restockResult = {
+                slotId,
+                dishId: slot.dishId,
+                requested: count,
+                added: confirmed.added,
+                beforeStock: slot.stock,
+                afterStock: confirmed.afterStock,
+                maxStock: confirmed.afterMaxStock,
+                full: confirmed.afterMaxStock > 0 && confirmed.afterStock >= confirmed.afterMaxStock,
+            };
+            const stockNote = confirmed.afterMaxStock > 0 ? `（当前 ${confirmed.afterStock}/${confirmed.afterMaxStock}）` : '';
+            const partialNote = confirmed.added < count ? `（请求 ${count} 份）` : '';
+            notice = `已为 ${slot.dishName} 补货 ${confirmed.added} 份${partialNote}${stockNote}${costs.length ? `，消耗 ${costText(costs)}` : ''}`;
             event = 'restaurant_restock';
             break;
         }
@@ -460,9 +509,47 @@ async function operate(action: string, input: any = {}): Promise<any> {
             const before = await staffAuto.verifyStaffJobChange(staffId, job, policy, rpc);
             const reply = await rpc('changeStaffJob', { employment_id: staffId, job }, true);
             const updated = staffAuto.confirmStaffJobChange(staffId, job, reply);
+            if (!policy) {
+                try { staffAuto.clearSeatLocksOnManualDismiss(0); } catch { /* ignore */ }
+            }
             const name = model.str(updated?.profile?.name) || model.str(before.staff?.profile?.name) || `员工 ${staffId}`;
             notice = `已将 ${name} 从${model.roleName(before.from)}调整为${model.roleName(job)}`;
             event = 'restaurant_change_staff_job';
+            completed = 1;
+            break;
+        }
+        case 'previewDismissStaff': {
+            const staffAuto = require('./auto-staff');
+            const staffId = staffAuto.employmentId(payload.employmentId ?? payload.employment_id);
+            if (!staffId) throw error('RESTAURANT_INVALID_INPUT', '员工雇佣编号无效');
+            const reply = await rpc('previewDismissStaff', { employment_id: staffId }, true);
+            const refund = model.num(reply?.refund);
+            previewDismissStaff = { employmentId: staffId, refund };
+            notice = refund > 0 ? `提前解雇预计返还美食金币 ×${refund}` : '提前解雇预计无美食金币返还';
+            return { status: 'confirmed', previewDismissStaff, notice, refreshRequired: false, completed: 1 };
+        }
+        case 'dismissStaff': {
+            const staffAuto = require('./auto-staff');
+            const policy = payload[staffAuto.AUTO_STAFF];
+            const staffId = staffAuto.employmentId(payload.employmentId ?? payload.employment_id);
+            if (!staffId) throw error('RESTAURANT_INVALID_INPUT', '员工雇佣编号无效');
+            let staffName = '';
+            if (policy) {
+                const before = await staffAuto.verifyDismissStaff(staffId, policy, rpc);
+                staffName = model.str(before?.staff?.profile?.name);
+            }
+            const reply = await rpc('dismissStaff', { employment_id: staffId }, true);
+            if (policy) staffAuto.confirmDismissStaff(staffId, reply, policy);
+            else {
+                try { staffAuto.clearSeatLocksOnManualDismiss(Number(payload.role || 0)); }
+                catch { /* 清理本地席位冷却失败不影响手动解雇结果 */ }
+            }
+            rewards = reply?.refund && model.num(reply.refund.id) > 0 && model.num(reply.refund.count) > 0
+                ? model.mapItemChanges([reply.refund])
+                : [];
+            const displayName = staffName || String(payload.name || '').trim() || `#${staffId}`;
+            notice = `已解雇员工 ${displayName}${rewards.length ? `，返还 ${rewards.map((r: any) => `${r.name} ×${r.amount}`).join('、')}` : ''}`;
+            event = 'restaurant_dismiss_staff';
             completed = 1;
             break;
         }
@@ -523,6 +610,9 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 }
             }
             if (!completed) throw error('RESTAURANT_STAFF_REBALANCE_FAILED', failures[0] || '员工岗位调整失败');
+            if (!policy) {
+                try { staffAuto.clearSeatLocksOnManualDismiss(0); } catch { /* ignore */ }
+            }
             notice = details.length === 1 ? details[0] : `已调整 ${completed} 名员工岗位：${details.join('；')}`;
             if (failures.length) notice += `；${failures.length} 项失败：${failures.join('；')}`;
             event = 'restaurant_rebalance_staff';
@@ -533,7 +623,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
             if (gidText && !/^\d{1,20}$/.test(gidText)) throw error('RESTAURANT_INVALID_INPUT', '好友 GID 无效');
             let reply: any;
             if (gidText) {
-                await rpc('enterFriend', { host_gid: gidText, global_scene_id: 3, reason: 2 }, true);
+                await rpc('enterFriend', { host_gid: gidText, global_scene_id: 3, reason: 2 }, true, { expectedErrorCodes: [1054003, 1005030] });
                 try {
                     reply = await rpc('cleanTrash', { host_gid: gidText, trash_ids: Buffer.alloc(0) }, true);
                 } finally {
@@ -554,7 +644,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
             if (gidText && !/^\d{1,20}$/.test(gidText)) throw error('RESTAURANT_INVALID_INPUT', '好友 GID 无效');
             let reply: any;
             if (gidText) {
-                await rpc('enterFriend', { host_gid: gidText, global_scene_id: 3, reason: 2 }, true);
+                await rpc('enterFriend', { host_gid: gidText, global_scene_id: 3, reason: 2 }, true, { expectedErrorCodes: [1054003, 1005030] });
                 try {
                     reply = await rpc('cleanSocialItems', { host_gid: gidText }, true);
                 } finally {
@@ -615,7 +705,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 sceneHost.host_type = hostType;
             }
             // 服务端要求必须身处对方餐厅场景内才能发起偷师，否则返回「不在对方餐厅内，需先进入好友餐厅」。
-            await rpc('enterFriend', { ...sceneHost, reason: 2 }, true);
+            await rpc('enterFriend', { ...sceneHost, reason: 2 }, true, { expectedErrorCodes: [1054003, 1005030] });
             let reply: any;
             try {
                 reply = await rpc('dispatchStudy', request, true);
@@ -674,7 +764,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 break;
             }
             try {
-                const reply = await rpc('recallStudy', { dispatch_id: dispatchId }, true);
+                const reply = await rpc('recallStudy', { dispatch_id: dispatchId }, true, { expectedErrorCodes: [1054111] });
                 const gain = reply.gain_result || {};
                 const gained = model.num(gain.gained_proficiency);
                 const total = model.num(gain.total_proficiency);
@@ -691,13 +781,37 @@ async function operate(action: string, input: any = {}): Promise<any> {
         }
         case 'visitFriend': {
             const gid = gidValue(payload.gid);
-            const hostType = await resolveVisitHostType(payload, gid);
-            const host = {
+            let hostType = await resolveVisitHostType(payload, gid);
+            const makeHost = (type: number) => ({
                 host_gid: gid,
                 global_scene_id: 3,
-                ...(hostType > 0 ? { host_type: hostType } : {}),
-            };
-            await rpc('enterFriend', { ...host, reason: 2 }, true);
+                ...(type > 0 ? { host_type: type } : {}),
+            });
+            let host = makeHost(hostType);
+            try {
+                await rpc('enterFriend', { ...host, reason: 2 }, true, { expectedErrorCodes: [1054003, 1005030, 1000020] });
+            } catch (cause: any) {
+                const code = errorCode(cause);
+                if (code !== 1000020 && code !== 1054003) throw cause;
+                if (hostType === 0) {
+                    hostType = 1;
+                    host = makeHost(hostType);
+                    try {
+                        await rpc('enterFriend', { ...host, reason: 2 }, true, { expectedErrorCodes: [1054003, 1005030, 1000020] });
+                    } catch (retryCause: any) {
+                        // 首次 1054003（餐厅未创建）且按机器人重试仍失败时保留原始错误；1000020 则给出友好提示。
+                        if (code === 1054003) throw cause;
+                        if (errorCode(retryCause) === 1000020) {
+                            throw error('RESTAURANT_FRIEND_UNREACHABLE', '该好友或系统 NPC 暂不支持进入餐厅（code=1000020）');
+                        }
+                        throw retryCause;
+                    }
+                } else if (code === 1000020) {
+                    throw error('RESTAURANT_FRIEND_UNREACHABLE', '该好友或系统 NPC 暂不支持进入餐厅（code=1000020）');
+                } else {
+                    throw cause;
+                }
+            }
             let viewReply: any = null;
             let candidateReply: any = null;
             let leaveError = '';
@@ -949,7 +1063,12 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 }
                 if (remainingClaimable.length) {
                     const timesByTier = new Map<number, number>();
-                    for (const tier of remainingClaimable) timesByTier.set(tier.tierId, (timesByTier.get(tier.tierId) || 0) + 1);
+                    for (const tier of remainingClaimable) {
+                        // 免费/进阶两条轨道在合并后的档位里各算一次；服务端按 tier_id 逐条领取时
+                        // 两轨都可领需要各发一次请求，不能按合并后的档位数只发一次。
+                        const tracks = (tier.freeCanClaim ? 1 : 0) + (tier.paidCanClaim ? 1 : 0);
+                        timesByTier.set(tier.tierId, Math.max(1, tracks));
+                    }
                     const calls: number[] = [];
                     for (const [tierId, times] of timesByTier) {
                         for (let i = 0; i < times; i += 1) calls.push(tierId);
@@ -976,6 +1095,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 logWarn('餐厅', `爆单计划 ${remainingClaimable.length} 档判为可领但领取回包没有奖励`, {
                     module: 'restaurant',
                     event: 'restaurant_battle_pass_empty_claim',
+                    result: 'warn',
                     fundUnlocked: battlePass.unlocked,
                     tiers: remainingClaimable.map((t: any) => ({
                         tierId: t.tierId,
@@ -1112,7 +1232,7 @@ async function operate(action: string, input: any = {}): Promise<any> {
                 };
                 if (isFriendHost) {
                     const sceneHost = { host_gid: targetHostGid, global_scene_id: 3 };
-                    await rpc('enterFriend', { ...sceneHost, reason: 2 }, true);
+                    await rpc('enterFriend', { ...sceneHost, reason: 2 }, true, { expectedErrorCodes: [1054003, 1005030] });
                     try {
                         await sendDecorUse();
                     } finally {
@@ -1171,7 +1291,9 @@ async function operate(action: string, input: any = {}): Promise<any> {
             recipeHint,
             trialResult,
             previewResign,
+            previewDismissStaff,
             trustCheck,
+            restockResult,
             visit,
         };
     });

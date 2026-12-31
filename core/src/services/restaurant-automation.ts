@@ -29,6 +29,7 @@ function resetSchedule() {
     retryAt = failureCount = 0;
     lastClaimPassAt = null;
     lastRecallBlockMsg = '';
+    lastHireSkipMsg = '';
     try { require('./restaurant/auto-social').clearStudyTuitionBlock?.(); } catch { /* ignore */ }
 }
 function nextRunAt() {
@@ -42,6 +43,7 @@ let lastStudyAttemptAt = 0;
 let lastSkipDay = '';
 let lastSkipReason = '';
 let lastStudySkipMsg = '';
+let lastHireSkipMsg = '';
 let lastRecallBlockMsg = '';
 let notifyHooksInstalled = false;
 let lastClaimPassAt: number | null = null;
@@ -92,7 +94,7 @@ function todayKey(): string {
     return require('../utils/utils').getSystemDateKey(Date.now());
 }
 
-function logEvent(event: string, message: string, result: 'ok' | 'skip' | 'error' = 'ok', extra: Record<string, any> = {}): void {
+function logEvent(event: string, message: string, result: 'ok' | 'skipped' | 'error' = 'ok', extra: Record<string, any> = {}): void {
     try {
         const { log } = require('../utils/utils');
         log('餐厅', message, { module: 'restaurant', event, result, ...extra });
@@ -104,7 +106,7 @@ function skipOnce(reason: string, message: string): void {
     if (day === lastSkipDay && reason === lastSkipReason) return;
     lastSkipDay = day;
     lastSkipReason = reason;
-    logEvent('restaurant_auto', message, 'skip', { reason });
+    logEvent('restaurant_auto', message, 'skipped', { reason });
 }
 
 /** 同一异常签名当天只记录一次，避免已知协议限制每 30 分钟重复报错。 */
@@ -119,6 +121,14 @@ function errorSignature(cause: any): string {
     const text = String(cause?.message || cause || '执行失败');
     const code = text.match(/code=(\d+)/);
     return code ? `code=${code[1]}` : text.slice(0, 80);
+}
+
+function failedStepBrief(label: string, cause: any): string {
+    const text = String(cause?.message || cause || '').replace(/\s+/g, ' ').trim();
+    const code = text.match(/code=(\d+)/);
+    if (code) return `${label} code=${code[1]}`;
+    if (!text) return label;
+    return `${label}：${text.length > 24 ? `${text.slice(0, 24)}…` : text}`;
 }
 
 /** 领取每日任务 / 成长任务 / 活跃度每日礼包（官方 TaskService.TaskInfo 的 actives 也在此列）。 */
@@ -512,7 +522,7 @@ async function autoUseDecorItems(snapshot: any): Promise<StepOutcome> {
                 || /1000020|1020001/.test(msg)
                 || /摆放|次数|位置|已满/.test(msg);
             if (expected) {
-                logEvent('restaurant_auto_use_decor', `自动摆放「${item.name}」未成功：${msg}`, 'skip');
+                logEvent('restaurant_auto_use_decor', `自动摆放「${item.name}」未成功：${msg}`, 'skipped');
                 break;
             }
             logErrorOnce(`use-decor:${item.itemId}:${errorSignature(cause)}`, 'restaurant_auto_use_decor',
@@ -565,14 +575,14 @@ async function autoGiftDecorToFriends(
                     const weekly = await fetchWeeklyIntimacy(hostGid, stack.itemId);
                     if (!(Number(weekly?.remaining) > 0)) {
                         skippedIntimacyFull += 1;
-                        logEvent('restaurant_auto_gift_decor', `好友 ${hostGid} 本周亲密度已满，跳过送花「${stack.name}」`, 'skip');
+                        logEvent('restaurant_auto_gift_decor', `好友 ${hostGid} 本周亲密度已满，跳过送花「${stack.name}」`, 'skipped');
                         hostDone = true;
                         break;
                     }
                 } catch (cause: any) {
                     if (stopOnGatewayYield(cause)) throw cause;
                     skippedIntimacyFull += 1;
-                    logEvent('restaurant_auto_gift_decor', `好友 ${hostGid} 无法确认亲密度余量（${cause?.message || cause}），跳过送花`, 'skip');
+                    logEvent('restaurant_auto_gift_decor', `好友 ${hostGid} 无法确认亲密度余量（${cause?.message || cause}），跳过送花`, 'skipped');
                     hostDone = true;
                     break;
                 }
@@ -598,7 +608,7 @@ async function autoGiftDecorToFriends(
                         || /1000020|1020001|1054003|1005030/.test(msg)
                         || /摆放|次数|位置|已满|上限|餐厅未创建|非双方同玩好友/.test(msg);
                     if (expected) {
-                        logEvent('restaurant_auto_gift_decor', `自动送花「${stack.name}」到好友 ${hostGid} 未成功：${msg}`, 'skip');
+                        logEvent('restaurant_auto_gift_decor', `自动送花「${stack.name}」到好友 ${hostGid} 未成功：${msg}`, 'skipped');
                         if (/位置|已满|上限|餐厅未创建|非双方同玩好友|1054003|1005030/.test(msg)) hostDone = true;
                         break;
                     }
@@ -703,16 +713,18 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
         const { getWs, getUserState } = require('../utils/network');
         const { withRound } = require('./restaurant/round');
         const socket = getWs(), gid = String(getUserState().gid), day = todayKey();
-        const configKeys = Object.keys(auto).filter(key => key.startsWith('restaurant_'));
+        const rawAuto = { ...auto };
+        const configKeys = Object.keys(rawAuto).filter(key => key.startsWith('restaurant_'));
         const current = () => {
             if (halted || day !== todayKey() || socket !== getWs() || String(getUserState().gid) !== gid) return false;
             if (revision !== revisionAtStart || !ready() || !checkPriority()) return false;
             if (provided) return true;
             const actual = getAutomation();
-            return configKeys.every(key => JSON.stringify(auto[key]) === JSON.stringify(actual[key]));
+            return configKeys.every(key => JSON.stringify(rawAuto[key]) === JSON.stringify(actual[key]));
         };
         let halted = false;
         const problems: string[] = [];
+        const failedDetails: string[] = [];
         let changedSteps = 0;
         let quietSteps = 0;
         let failedSteps = 0;
@@ -738,6 +750,7 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                 if (outcome.changed) {
                     changedSteps += 1;
                     if (event === 'restaurant_auto_study') lastStudySkipMsg = '';
+                    if (event === 'restaurant_auto_hire') lastHireSkipMsg = '';
                     if (event === 'restaurant_auto_recall_study' && !outcome.blocked) lastRecallBlockMsg = '';
                     logEvent(event, `餐厅自动化「${label}」完成：${outcome.detail}`, 'ok');
                 } else {
@@ -754,7 +767,12 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                         && !outcome.detail.startsWith('已有偷师进行中')
                         && outcome.detail !== lastStudySkipMsg) {
                         lastStudySkipMsg = outcome.detail;
-                        logEvent(event, `餐厅自动化「${label}」暂未派出：${outcome.detail}`, 'skip');
+                        logEvent(event, `餐厅自动化「${label}」暂未派出：${outcome.detail}`, 'skipped');
+                    }
+                    if (event === 'restaurant_auto_hire'
+                        && outcome.detail !== lastHireSkipMsg) {
+                        lastHireSkipMsg = outcome.detail;
+                        logEvent(event, `餐厅自动化「${label}」暂未雇佣：${outcome.detail}`, 'skipped');
                     }
                 }
             } catch (cause: any) {
@@ -763,6 +781,7 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                 failedSteps += 1;
                 const detail = String(cause?.message || cause || '执行失败');
                 problems.push(label + '：' + detail);
+                failedDetails.push(failedStepBrief(label, cause));
                 logErrorOnce(`step:${event}:${errorSignature(cause)}`, event, `餐厅自动化「${label}」失败：${detail}`);
             }
         };
@@ -900,10 +919,16 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
             }
         }
 
-        const summary = `餐厅自动化本轮结束：执行 ${changedSteps} 项，无变化 ${quietSteps} 项，失败 ${failedSteps} 项，跳过 ${skippedSteps} 项`;
+        const failSuffix = failedDetails.length ? `（${failedDetails.join('、')}）` : '';
+        const summary = `餐厅自动化本轮结束：执行 ${changedSteps} 项，无变化 ${quietSteps} 项，失败 ${failedSteps} 项${failSuffix}，跳过 ${skippedSteps} 项`;
         guard.finish([summary, ...problems].join('；'));
-        logEvent('restaurant_auto', summary, failedSteps ? 'error' : 'ok',
-            { completed: changedSteps, quiet: quietSteps, failed: failedSteps, skipped: skippedSteps });
+        logEvent('restaurant_auto', summary, failedSteps ? 'error' : 'ok', {
+            completed: changedSteps,
+            quiet: quietSteps,
+            failed: failedSteps,
+            skipped: skippedSteps,
+            ...(failedDetails.length ? { failedStepsDetail: failedDetails } : {}),
+        });
         return { ok: failedSteps === 0, completed: changedSteps, quiet: quietSteps, failed: failedSteps, skipped: skippedSteps, fetchedAt: Date.now() };
         };
         let result: any;

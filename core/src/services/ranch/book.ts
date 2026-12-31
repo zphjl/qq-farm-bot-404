@@ -77,6 +77,8 @@ function shinyAnimalDto(entry: any): any {
     return {
         ...item,
         id: Number(entry.fruit_id),
+        animalId: Number(animalCfg?.id || 0),
+        shineItemId: shineCubId,
         rarity: entry.rarity,
         layer: Number(entry.layer || itemMap.get(shineCubId)?.layer || 0),
         unlocked: Boolean(entry.unlocked),
@@ -102,6 +104,21 @@ function buildShinyBook(shiny: any): any {
         nextBuff: shiny.next_buff_effect ? bookBuffDto(shiny.next_buff_effect) : null,
         animals: list.filter((entry: any) => entry.shine).map(shinyAnimalDto).sort((a: any, b: any) => (illustratedSort.get(a.id) ?? a.id) - (illustratedSort.get(b.id) ?? b.id)),
     };
+}
+
+/**
+ * 闪耀图鉴当前快照（已归一化五色），供自动培育选种与自动放养排序共用。
+ * 列表为空、协议格式异常或缺少任何可识别闪耀动物条目时抛错，由自动化跳过或回退，避免误判“五色全部未收集”或“图鉴目标已完成”。
+ */
+async function getShinyBook(): Promise<any> {
+    const shiny = await readShinyBook();
+    if (!Array.isArray(shiny.list)) throw error('RANCH_RESPONSE_MISMATCH', '闪耀图鉴列表格式无效，无法确认闪耀图鉴进度');
+    if (!shiny.list.length) throw error('RANCH_RESPONSE_MISMATCH', '闪耀图鉴列表为空，无法确认闪耀图鉴进度');
+    const built = buildShinyBook(shiny);
+    if (!built.animals.length || !built.animals.some((entry: any) => Number(entry?.animalId) > 0)) {
+        throw error('RANCH_RESPONSE_MISMATCH', '闪耀图鉴动物条目缺失，无法确认闪耀图鉴进度');
+    }
+    return built;
 }
 
 /**
@@ -298,4 +315,4 @@ async function claimBook(plan: any): Promise<{ rewards: any[]; completed: number
     return { rewards, completed: plan.count };
 }
 
-module.exports = { getBook, getGiantBookEntries: readGiantBookEntries, prepareBookClaim, claimBook, clearGiantBookNew };
+module.exports = { getBook, getShinyBook, getGiantBookEntries: readGiantBookEntries, prepareBookClaim, claimBook, clearGiantBookNew };

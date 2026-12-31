@@ -376,7 +376,11 @@ async function planAction(action: string, input: any, raw: any, produceTargets?:
         plan.marker = plan.reportTasks.map((task: any) => task.id);
         plan.count = plan.reportTasks.length;
     } else if (action === 'research') {
-        const prepared = await require('./lab').prepareResearch(raw, input.animalId);
+        // 自动培育会传入点券开关与上限，报价层再校验一次；手工培育不传，保持页面可见报价的行为。
+        const prepared = await require('./lab').prepareResearch(raw, input.animalId, {
+            allowCoupon: input.allowCoupon,
+            couponLimit: input.couponLimit,
+        });
         plan.route = 'research';
         plan.payload = prepared.payload;
         plan.label = prepared.label;
@@ -548,9 +552,14 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
                 }));
                 rewards = Array.isArray(reply.items) ? reply.items : [];
                 const afterInfo = require('./lab').parseLabInfo(reply.info);
+                const usesCoupon = plan.marker?.usesCoupon === true;
+                const freeDelta = afterInfo.freeUsed - Number(plan.marker?.freeUsed || 0);
+                const paidDelta = afterInfo.paidUsed - Number(plan.marker?.paidUsed || 0);
                 if (!rewards.length || rewards.some((item: any) => BigInt(quantity(item.id)) <= 0n || BigInt(quantity(item.count)) <= 0n)
                     || signature(rewards) !== signature(plan.expectedRewards)
-                    || afterInfo.remaining !== Number(plan.marker.remaining) - 1) {
+                    || afterInfo.remaining !== Number(plan.marker.remaining) - 1
+                    || (plan.marker?.freeUsed !== undefined && freeDelta !== (usesCoupon ? 0 : 1))
+                    || (plan.marker?.paidUsed !== undefined && paidDelta !== (usesCoupon ? 1 : 0))) {
                     unknown(action, '培育奖励或剩余次数不匹配');
                 }
                 completed = 1;
@@ -599,7 +608,9 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
                     if (count <= 0) return { status: 'skipped', snapshot: null, refreshRequired: true, costs: [], rewards: [], notice: '已到升级时间，请刷新完成升级' };
                     payload = { ...payload, count };
                 }
-                reply = await rpc(plan.route, payload, true);
+                // 罐头容器满（1003002）属于可预期的正常上限状态，透传给网络层抑制底层 WARN 刷屏。
+                const rpcOptions = action === 'useCan' ? { expectedErrorCodes: [1003002] } : undefined;
+                reply = await rpc(plan.route, payload, true, undefined, rpcOptions);
                 if (before.recipient) {
                     const filled = reply.detail?.feed_count;
                     if (filled === undefined || filled < plan.count || filled > plan.marker.capacity) unknown(action, '好友牧草机回包不匹配');
@@ -791,6 +802,10 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
         });
 
         if (result.harvestedGiant) require('../../utils/network').networkEvents.emit('ranchBookReward', 'giant', true);
+        if (action === 'activateFacility' && plan.marker?.moduleType === 10 && result.status === 'confirmed') {
+            const labAutoState = require('./lab-auto-state');
+            if (labAutoState.readLabAutoState()?.status === 'inactive') labAutoState.clearLabAutoState();
+        }
         // 只有界面明确要求「喂养并生产」时才顺手催产，普通的喂养不会额外改动动物状态。
         if (!direct || action !== 'feed' || input.produceAfterFeed !== true || result.status !== 'confirmed') return result;
         if (!after) throw error('RANCH_STATE_CHANGED', '喂养已完成，未能读取栏舍状态，未发起生产');

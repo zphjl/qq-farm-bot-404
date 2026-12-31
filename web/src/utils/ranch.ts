@@ -1058,6 +1058,22 @@ export interface RanchLab {
   resetTimeMs: number
   levelCode: number
   animals: RanchLabAnimal[]
+  auto: RanchLabAutoStatus | null
+}
+
+export interface RanchLabAutoStatus {
+  configured: boolean
+  enabled: boolean
+  paused: boolean
+  status: 'off' | 'active' | 'disabled' | 'goal_complete' | 'waiting_reset' | 'inactive' | string
+  label: string
+  pausedUntilMs: number | null
+  resetAtMs: number | null
+  plan: string
+  animals: number[]
+  animalId: number
+  allowCoupon: boolean
+  couponLimit: number
 }
 
 export interface RanchDecorEntry {
@@ -1126,6 +1142,22 @@ function mapRanchLab(raw: unknown): RanchLab | null {
     paidPrice: number(lab.paidPrice, 0) || 0,
     resetTimeMs: number(lab.resetTimeMs, 0) || 0,
     levelCode: number(lab.levelCode, 0) || 0,
+    auto: lab.auto && typeof lab.auto === 'object'
+      ? {
+          configured: lab.auto.configured === true,
+          enabled: lab.auto.enabled === true,
+          paused: lab.auto.paused === true,
+          status: text(lab.auto.status) || 'off',
+          label: text(lab.auto.label) || '未开启',
+          pausedUntilMs: lab.auto.pausedUntilMs === null || lab.auto.pausedUntilMs === undefined ? null : (number(lab.auto.pausedUntilMs, 0) || null),
+          resetAtMs: lab.auto.resetAtMs === null || lab.auto.resetAtMs === undefined ? null : (number(lab.auto.resetAtMs, 0) || null),
+          plan: text(lab.auto.plan) || 'illustrated',
+          animals: list(lab.auto.animals).map((id: unknown) => Number(id)).filter((id: number) => Number.isFinite(id) && id > 0),
+          animalId: number(lab.auto.animalId, 0) || 0,
+          allowCoupon: lab.auto.allowCoupon === true,
+          couponLimit: number(lab.auto.couponLimit, 3) || 0,
+        }
+      : null,
     animals: list(lab.animals).map((animal: any) => ({
       id: number(animal.id, 0) || 0,
       name: text(animal.name) || `动物${animal.id}`,
@@ -1210,7 +1242,7 @@ export interface RanchState {
   mall: { slotType: number, goods: ReturnType<typeof mapCanGood>[] } | null
   /** 沙漏秒数：未下发时为 null，页面据此决定要不要显示加速入口。 */
   hourglassSeconds: number | null
-  /** 牧场生涯统计，只有 overview 视图会带。 */
+  /** 牧场生涯统计，只有 animals 视图会带。 */
   career: RanchCareer | null
   tasks: ReturnType<typeof mapTask>[] | null
   book: ReturnType<typeof mapBook>
@@ -1425,12 +1457,24 @@ export function describeOperateResult(data: Record<string, any> | null | undefin
 }
 
 /** 页面发起一次报价确认流程时携带的意图；note 用于解释不可逆后果，不编造规则。 */
+export interface RanchRequestTarget {
+  name: string
+  avatarUrl?: string
+  subtitle?: string
+  badge?: string
+  badgeTone?: 'primary' | 'amber' | 'emerald' | 'sky' | 'danger' | 'muted'
+}
+
 export interface RanchRequest {
   action: RanchAction
   input: Record<string, any>
   title: string
   note?: string
   danger?: boolean
+  eyebrow?: string
+  icon?: string
+  tone?: 'primary' | 'danger' | 'success' | 'amber' | 'sky'
+  target?: RanchRequestTarget
 }
 
 /** 免报价的直投请求：喂养 / 催产 / 收获 / 清理 / 帮好友生产走这条路。 */
@@ -1495,7 +1539,8 @@ export const RANCH_AUTOMATION_SWITCHES: ReadonlyArray<{ key: string, label: stri
   { key: 'ranch_feed_normal', label: '自动普通罐头加速', desc: '用普通罐头桶加速还可使用普通罐头的动物', group: 'own' },
   { key: 'ranch_feed_organic', label: '自动有机罐头加速', desc: '用有机罐头桶加速，含已用过普通罐头的动物', group: 'own' },
   { key: 'ranch_clean', label: '自动清理栏舍', desc: '清理自家栏舍的蚊子、便便', group: 'own' },
-  { key: 'ranch_lab_auto', label: '自动培育闪耀幼崽', desc: '在动物培育所按本周培育方案自动研究，消耗对应松果或点券并占用当周次数', group: 'own' },
+  { key: 'ranch_lab_auto', label: '自动培育闪耀幼崽（Beta）', desc: 'Beta 功能，仍需进一步测试。按所选方案自动培育并看图鉴选动物；点券和参与动物在下方设置', group: 'own' },
+  { key: 'ranch_shine_stock', label: '自动放养闪耀幼崽（Beta）', desc: 'Beta 功能，仍需进一步测试。有空栏位时优先放养背包里的闪耀幼崽，不替换已有动物；会先于普通补栏占位', group: 'own' },
   { key: 'ranch_decor_place', label: '自动放置闪耀动物装扮', desc: '有空装扮位时按品阶从高到低自动放置背包中的闪耀成体', group: 'own' },
   { key: 'ranch_decor_gift', label: '自动领取闪耀动物礼包', desc: '自动领取已放置闪耀动物掉落的闪耀礼包', group: 'own' },
   { key: 'ranch_open_shiny_gift', label: '自动打开闪耀礼包', desc: '自动使用牧场背包里的闪耀礼包，开出闪耀幼崽/动物', group: 'own' },
@@ -1508,7 +1553,7 @@ export const RANCH_AUTOMATION_SWITCHES: ReadonlyArray<{ key: string, label: stri
   { key: 'ranch_friend_clean', label: '自动清理好友栏舍', desc: '清理好友栏舍的蚊子、便便', group: 'friend' },
   { key: 'ranch_friend_mosquito', label: '自动放蚊子', desc: '向好友栏舍投放蚊子', group: 'friend' },
   { key: 'ranch_task', label: '自动领取牧场任务', desc: '领取已完成的牧场任务奖励', group: 'reward' },
-  { key: 'ranch_illustrated', label: '自动领取图鉴奖励', desc: '动物成熟腾栏后顺带核对普通与巨大图鉴，只领已达标的奖励', group: 'reward' },
+  { key: 'ranch_illustrated', label: '自动领取图鉴奖励', desc: '动物成熟腾栏后顺带核对普通、巨大与闪耀图鉴，只领已达标的奖励', group: 'reward' },
   { key: 'ranch_share', label: '自动领取每日分享', desc: '上报分享并领取每日首次分享礼包', group: 'reward' },
   { key: 'ranch_daily_benefit', label: '自动领取每日福利', desc: '领取牧场商店每日免费福利，每天一次', group: 'reward' },
 ]
@@ -1548,6 +1593,16 @@ export const RANCH_AUTOMATION_DEFAULTS = {
   ranch_feed_organic_stage: 'near_harvest' as RanchFeedStage,
   ranch_clean: false,
   ranch_lab_auto: false,
+  // 默认只用松果培育次数；打开后才允许使用点券次数，并受每周点券次数上限约束。
+  ranch_lab_allow_coupon: false,
+  ranch_lab_coupon_limit: 3,
+  ranch_lab_plan: 'illustrated',
+  // 补图鉴模式参与培育的闪耀动物；空数组表示全部可培育动物。
+  ranch_lab_animals: [] as number[],
+  // 固定培育模式选择的闪耀动物；0 表示尚未选择。
+  ranch_lab_animal: 0,
+  // 自动放养背包里的闪耀幼崽到空栏位，不替换已有动物。
+  ranch_shine_stock: false,
   ranch_decor_place: false,
   ranch_decor_gift: true,
   // 每日自动打开背包里的闪耀礼包（300001），与后端默认值一致。
@@ -1658,6 +1713,15 @@ export const RANCH_GIANT_BOOK_FALLBACK_OPTIONS: Array<{ value: string, label: st
   { value: 'level', label: '按等级优先', desc: '没有可购买的未点亮目标时回退到等级优先' },
   { value: 'preferred', label: '按指定动物', desc: '没有可购买的未点亮目标时养殖窝/棚指定动物' },
 ]
+
+/** 动物培育所自动培育方案，与后端 RANCH_LAB_PLANS 一一对应。 */
+export const RANCH_LAB_PLAN_OPTIONS: Array<{ value: string, label: string, desc: string }> = [
+  { value: 'illustrated', label: '补全极曜图鉴', desc: '自动选最落后的已选动物；五色全部极曜就停止。' },
+  { value: 'fixed', label: '固定培育一种动物', desc: '只培育指定动物；本周次数用完或材料不足才停止。' },
+]
+
+/** 每周点券培育次数上限，与服务端点券培育次数上限一致。 */
+export const RANCH_LAB_COUPON_LIMIT_MAX = 3
 
 /**
  * 普通罐头的使用阶段。桶内时长在任意阶段都等价，

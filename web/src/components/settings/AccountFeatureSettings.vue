@@ -19,7 +19,7 @@ import { useAccountStore } from '@/stores/account'
 import { mysteryShopSelectionSummary } from '@/utils/mystery-shop'
 import { clampRestaurantCheckMinutes, RESTAURANT_AUTOMATION_SWITCH_KEYS } from '@/utils/restaurant-automation'
 import { auditTravelWhitelist, cleanedTravelWhitelist, normalizeTravelWhitelist } from '@/utils/travel-whitelist.mjs'
-import { isRanchActionActive, isRanchFeedStage, isRanchGroupOn, RANCH_AUTOMATION_DEFAULTS, RANCH_AUTOMATION_GROUPS, RANCH_AUTOMATION_LIMITS, RANCH_AUTOMATION_SWITCHES, RANCH_BAG_FALLBACK_OPTIONS, RANCH_FEED_STAGE_HINTS, RANCH_FEED_STAGE_OPTIONS, RANCH_GIANT_BOOK_FALLBACK_OPTIONS, RANCH_STRATEGY_OPTIONS, ranchUsesPreferredAnimal, setRanchGroupEnabled } from '@/utils/ranch'
+import { isRanchActionActive, isRanchFeedStage, isRanchGroupOn, RANCH_AUTOMATION_DEFAULTS, RANCH_AUTOMATION_GROUPS, RANCH_AUTOMATION_LIMITS, RANCH_AUTOMATION_SWITCHES, RANCH_BAG_FALLBACK_OPTIONS, RANCH_FEED_STAGE_HINTS, RANCH_FEED_STAGE_OPTIONS, RANCH_GIANT_BOOK_FALLBACK_OPTIONS, RANCH_LAB_COUPON_LIMIT_MAX, RANCH_LAB_PLAN_OPTIONS, RANCH_STRATEGY_OPTIONS, ranchUsesPreferredAnimal, setRanchGroupEnabled } from '@/utils/ranch'
 
 type ModuleKey = 'planting' | 'fertilizer' | 'friends' | 'steal' | 'merchant' | 'rare_shop' | 'activity' | 'ranch' | 'restaurant'
 
@@ -114,6 +114,31 @@ const ranchNeedsPreferred = computed(() => ranchUsesPreferredAnimal(
 ))
 const ranchCoopOptions = computed(() => ranchAnimalOptions('窝'))
 const ranchShedOptions = computed(() => ranchAnimalOptions('棚'))
+const ranchLabAnimalOptions = computed(() => ranchStore.animalOptions.filter(item => item.shine))
+const ranchLabFixedOptions = computed(() => [
+  { label: '请选择可培育的闪耀动物', value: 0 },
+  ...ranchLabAnimalOptions.value.map(item => ({ label: item.label, value: item.value })),
+])
+const ranchLabControlsDisabled = computed(() => props.saving || automation.value.automation.ranch_enabled !== true || automation.value.automation.ranch_own_enabled !== true)
+const ranchLabPlanHint = computed(() => RANCH_LAB_PLAN_OPTIONS.find(item => item.value === automation.value.automation.ranch_lab_plan)?.desc || RANCH_LAB_PLAN_OPTIONS[0]?.desc || '')
+const ranchLabSelectedIds = computed(() => {
+  const saved = automation.value.automation.ranch_lab_animals
+  const allIds = ranchLabAnimalOptions.value.map(item => item.value)
+  return Array.isArray(saved) && saved.length ? saved.map(Number).filter(id => allIds.includes(id)) : allIds
+})
+const ranchLabNeedsAnimal = computed(() => automation.value.automation.ranch_lab_plan === 'fixed')
+
+/** 补图鉴模式下至少保留一只参与动物；全选时规范化为空数组（后端语义：全部）。 */
+function setRanchLabAnimal(id: number, enabled: boolean) {
+  const allIds = ranchLabAnimalOptions.value.map(item => item.value)
+  const next = new Set(ranchLabSelectedIds.value)
+  if (enabled)
+    next.add(id)
+  else if (next.size > 1)
+    next.delete(id)
+  const selected = allIds.filter(value => next.has(value))
+  automation.value.automation.ranch_lab_animals = selected.length === allIds.length ? [] : selected
+}
 
 function ranchAnimalOptions(kind: string) {
   // 后端会拒绝窝/棚类型不匹配的动物，这里只列对应类型的可选项，避免必然失败的保存。
@@ -123,16 +148,27 @@ function ranchAnimalOptions(kind: string) {
   ]
 }
 
-const moduleInfo: Record<ModuleKey, { title: string, description: string, icon: string, image: string, tone: string }> = {
-  planting: { title: '种植与收获', description: '选种、收获、出售和巡田节奏', icon: 'i-carbon-sprout', image: '/game-config/module_icons/planting.png', tone: 'emerald' },
-  fertilizer: { title: '土地与施肥', description: '土地升级、施肥和化肥补充', icon: 'i-carbon-soil-moisture', image: '/game-config/module_icons/fertilizer.png', tone: 'amber' },
-  friends: { title: '好友', description: '帮助、捣乱和好友申请', icon: 'i-carbon-user-multiple', image: '/game-config/module_icons/friends-friendship.png', tone: 'sky' },
-  steal: { title: '偷菜', description: '偷菜对象、成熟后延迟与好友间隔', icon: 'i-carbon-crop-health', image: '/game-config/module_icons/steal.png', tone: 'lime' },
-  merchant: { title: '神秘商人', description: '商品类型、种子要求和货币范围', icon: 'i-carbon-store', image: '/game-config/module_icons/merchant.png', tone: 'orange' },
-  rare_shop: { title: '稀有商店', description: '自动购买稀有种子并看广告换架', icon: 'i-carbon-flash', image: '', tone: 'amber' },
-  activity: { title: '日常与活动', description: '日常任务、活动奖励和活动道具', icon: 'i-carbon-events', image: '/game-config/module_icons/activity-task.png', tone: 'violet' },
-  ranch: { title: '牧场', description: '栏舍养殖、牧草罐头、好友牧场与每日奖励', icon: 'i-carbon-wheat', image: '/game-config/module_icons/ranch.png', tone: 'lime' },
-  restaurant: { title: '餐厅', description: '每日领取、外卖、菜品厨房、偷师、巡查与员工', icon: 'i-carbon-restaurant', image: '', tone: 'orange' },
+type ModuleTone = 'emerald' | 'amber' | 'sky' | 'lime' | 'orange' | 'violet'
+
+const moduleToneClass: Record<ModuleTone, string> = {
+  emerald: 'bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-800/60',
+  amber: 'bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200/70 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800/60',
+  sky: 'bg-sky-50 text-sky-600 ring-1 ring-inset ring-sky-200/70 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800/60',
+  lime: 'bg-lime-50 text-lime-700 ring-1 ring-inset ring-lime-200/70 dark:bg-lime-950/40 dark:text-lime-300 dark:ring-lime-800/60',
+  orange: 'bg-orange-50 text-orange-600 ring-1 ring-inset ring-orange-200/70 dark:bg-orange-950/40 dark:text-orange-300 dark:ring-orange-800/60',
+  violet: 'bg-violet-50 text-violet-600 ring-1 ring-inset ring-violet-200/70 dark:bg-violet-950/40 dark:text-violet-300 dark:ring-violet-800/60',
+}
+
+const moduleInfo: Record<ModuleKey, { title: string, description: string, icon: string, tone: ModuleTone }> = {
+  planting: { title: '种植与收获', description: '选种、收获、出售和巡田节奏', icon: 'i-carbon-sprout', tone: 'emerald' },
+  fertilizer: { title: '土地与施肥', description: '土地升级、施肥和化肥补充', icon: 'i-carbon-soil-moisture', tone: 'amber' },
+  friends: { title: '好友', description: '帮助、捣乱和好友申请', icon: 'i-carbon-user-multiple', tone: 'sky' },
+  steal: { title: '偷菜', description: '偷菜对象、成熟后延迟与好友间隔', icon: 'i-carbon-crop-health', tone: 'lime' },
+  merchant: { title: '神秘商人', description: '商品类型、种子要求和货币范围', icon: 'i-carbon-store', tone: 'orange' },
+  rare_shop: { title: '稀有商店', description: '自动购买稀有种子并看广告换架', icon: 'i-carbon-flash', tone: 'amber' },
+  activity: { title: '日常与活动', description: '日常任务、活动奖励和活动道具', icon: 'i-carbon-events', tone: 'violet' },
+  ranch: { title: '牧场', description: '栏舍养殖、牧草罐头、好友牧场与每日奖励', icon: 'i-carbon-wheat', tone: 'lime' },
+  restaurant: { title: '餐厅', description: '每日领取、外卖、菜品厨房、偷师、巡查与员工', icon: 'i-carbon-restaurant', tone: 'orange' },
 }
 
 const activeInfo = computed(() => activeModule.value ? moduleInfo[activeModule.value] : null)
@@ -631,8 +667,10 @@ watch([travelFriendAccountId, activeModule, () => automation.value?.automation?.
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex items-center gap-3">
-              <img v-if="info.image" :src="info.image" alt="" class="h-10 w-10 shrink-0 rounded-lg bg-gray-100 object-contain p-1.5 dark:bg-gray-700">
-              <span v-else class="inline-grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gray-100 text-xl dark:bg-gray-700" :class="info.icon" /><div>
+              <div class="h-10 w-10 flex shrink-0 items-center justify-center rounded-xl" :class="moduleToneClass[info.tone]">
+                <span class="text-xl" :class="info.icon" aria-hidden="true" />
+              </div>
+              <div class="min-w-0">
                 <h4 class="text-gray-900 font-semibold dark:text-gray-100">
                   {{ info.title }}
                 </h4><p class="mt-0.5 text-xs text-gray-500">
@@ -676,8 +714,9 @@ watch([travelFriendAccountId, activeModule, () => automation.value?.automation?.
         <section class="max-h-[94vh] max-w-4xl w-full flex flex-col overflow-hidden border border-gray-200 rounded-lg bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-800">
           <header class="flex items-start justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-gray-700 sm:px-6">
             <div class="min-w-0 flex items-start gap-3">
-              <img v-if="activeInfo.image" :src="activeInfo.image" alt="" class="h-11 w-11 shrink-0 rounded-lg bg-gray-100 object-contain p-1.5 dark:bg-gray-700">
-              <span v-else class="inline-grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-gray-100 text-xl dark:bg-gray-700" :class="activeInfo.icon" />
+              <div class="h-11 w-11 flex shrink-0 items-center justify-center rounded-xl" :class="moduleToneClass[activeInfo.tone]">
+                <span class="text-2xl" :class="activeInfo.icon" aria-hidden="true" />
+              </div>
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="text-lg text-gray-900 font-semibold dark:text-gray-100">
@@ -1137,6 +1176,129 @@ watch([travelFriendAccountId, activeModule, () => automation.value?.automation?.
                 </p>
               </section>
 
+              <section v-if="automation.automation.ranch_lab_auto === true" class="border border-gray-100 rounded-lg p-4 space-y-4 dark:border-gray-700">
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                      自动培育闪耀幼崽
+                    </div>
+                    <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[0.6875rem] text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">Beta</span>
+                  </div>
+                  <p class="mt-1 text-xs text-gray-500 leading-5 dark:text-gray-400">
+                    目标：把选中的动物五色都培育到极曜。色系和档位要成熟收获后才揭晓，结果是随机的。
+                  </p>
+                  <div class="mt-2 border border-amber-200 rounded-lg bg-amber-50/80 px-3 py-2 text-xs text-amber-700 leading-5 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300">
+                    Beta 功能，仍需进一步测试。建议先观察几轮培育和放养结果，并确认松果、点券、金券消耗符合预期。
+                  </div>
+                </div>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="space-y-1">
+                    <BaseSelect
+                      v-model="automation.automation.ranch_lab_plan"
+                      label="怎么培育"
+                      :options="RANCH_LAB_PLAN_OPTIONS"
+                      :disabled="ranchLabControlsDisabled"
+                    />
+                    <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                      {{ ranchLabPlanHint }}
+                    </p>
+                  </div>
+                  <div class="space-y-2">
+                    <div class="flex items-start justify-between gap-4 border border-gray-100 rounded-lg bg-gray-50/70 px-3 py-2.5 dark:border-gray-700 dark:bg-gray-900/40">
+                      <div class="min-w-0">
+                        <div class="text-sm text-gray-800 font-medium leading-5 dark:text-gray-200">
+                          松果用完后允许用点券
+                        </div>
+                        <p class="mt-1 text-xs text-gray-500 leading-5 dark:text-gray-400">
+                          每周一、周五刷新。每次先用松果（1000 个）；松果次数用完后，打开这里才会用点券（30 点券）。每次培育还要扣金券，不花钻石。
+                        </p>
+                      </div>
+                      <BaseSwitch
+                        v-model="automation.automation.ranch_lab_allow_coupon"
+                        class="shrink-0"
+                        :disabled="ranchLabControlsDisabled"
+                        aria-label="松果用完后允许用点券"
+                      />
+                    </div>
+                    <BaseInput
+                      v-model.number="automation.automation.ranch_lab_coupon_limit"
+                      label="每周最多用点券几次"
+                      type="number"
+                      :min="0"
+                      :max="RANCH_LAB_COUPON_LIMIT_MAX"
+                      step="1"
+                      :disabled="ranchLabControlsDisabled || automation.automation.ranch_lab_allow_coupon !== true"
+                    />
+                    <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                      填 0 等于不用点券；最多填 3。
+                    </p>
+                  </div>
+                </div>
+
+                <div v-if="automation.automation.ranch_lab_plan === 'illustrated'" class="space-y-2">
+                  <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                    培育哪些动物
+                  </div>
+                  <div v-if="ranchLabAnimalOptions.length" class="grid gap-2 sm:grid-cols-2">
+                    <div
+                      v-for="animal in ranchLabAnimalOptions"
+                      :key="animal.value"
+                      class="flex items-center justify-between gap-3 border border-gray-100 rounded-lg bg-gray-50/70 px-3 py-2 dark:border-gray-700 dark:bg-gray-900/40"
+                    >
+                      <div class="min-w-0">
+                        <div class="text-sm text-gray-800 font-medium dark:text-gray-200">
+                          {{ animal.label }}
+                        </div>
+                        <div class="text-xs text-gray-500 dark:text-gray-400">
+                          {{ ranchLabSelectedIds.includes(animal.value) ? '会培育' : '不培育' }}
+                        </div>
+                      </div>
+                      <BaseSwitch
+                        :model-value="ranchLabSelectedIds.includes(animal.value)"
+                        class="shrink-0"
+                        :disabled="ranchLabControlsDisabled || (ranchLabSelectedIds.includes(animal.value) && ranchLabSelectedIds.length <= 1)"
+                        :aria-label="`是否培育：${animal.label}`"
+                        @update:model-value="setRanchLabAnimal(animal.value, !!$event)"
+                      />
+                    </div>
+                  </div>
+                  <p v-else class="text-xs text-amber-600 leading-5 dark:text-amber-400">
+                    动物清单未加载成功，暂无法选择；请刷新或重新打开牧场设置。
+                  </p>
+                  <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                    至少留一只。全部勾选就是 4 只都培育；没解锁的会等解锁后再继续。勾选的动物五色都极曜后，自动培育才会停止。
+                  </p>
+                </div>
+
+                <div v-if="ranchLabNeedsAnimal" class="space-y-1 sm:max-w-md">
+                  <BaseSelect
+                    v-model="automation.automation.ranch_lab_animal"
+                    label="固定培育的动物"
+                    placeholder="请选择可培育的闪耀动物"
+                    :options="ranchLabFixedOptions"
+                    :disabled="ranchLabControlsDisabled"
+                  />
+                  <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                    一直培育这只，直到本周次数用完或材料不足；不看图鉴目标。未选择或尚未解锁时不培育。
+                  </p>
+                </div>
+
+                <div class="border border-gray-100 rounded-lg bg-gray-50/70 p-3 space-y-1 text-xs text-gray-500 leading-5 dark:border-gray-700 dark:bg-gray-900/25 dark:text-gray-400">
+                  <p v-if="automation.automation.ranch_lab_plan === 'illustrated'">
+                    • 怎么选：每次培育后重新看图鉴，优先选离极曜最远的那只；一样远时先选便宜的。
+                  </p>
+                  <p>
+                    • 什么时候停：已选动物五色全极曜就停；次数用完就等下次刷新再继续；重启不会丢进度。改了方案、动物或点券设置会马上按新设置重新判断。
+                  </p>
+                  <p>
+                    • 怎么更新图鉴：闪耀幼崽要放养、成熟并收获后才会记录；建议同时开启「自动放养闪耀幼崽」和「自动收获」。
+                  </p>
+                  <p>
+                    • 和补栏的关系：开启自动放养后，闪耀幼崽先占空位，普通补栏（包括巨大图鉴）会让路；关闭时旧的「按背包库存」仍可能放养闪耀幼崽。
+                  </p>
+                </div>
+              </section>
+
               <section v-if="automation.automation.ranch_buy === true" class="border border-gray-100 rounded-lg p-4 space-y-3 dark:border-gray-700">
                 <div>
                   <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
@@ -1554,16 +1716,26 @@ watch([travelFriendAccountId, activeModule, () => automation.value?.automation?.
                   </div>
                 </div>
                 <div v-if="showMilkTeaBusiness" class="grid mt-3 gap-3 sm:grid-cols-2">
-                  <label class="text-sm">雇佣时长
-                    <select v-model.number="automation.automation.milk_tea_hire_duration" class="mt-1 w-full border rounded p-2 dark:bg-gray-900">
-                      <option :value="1">4 小时</option><option :value="2">12 小时</option><option :value="3">24 小时</option>
-                    </select>
-                  </label>
-                  <label class="text-sm">雇佣类型
-                    <select v-model.number="automation.automation.milk_tea_hire_talent" class="mt-1 w-full border rounded p-2 dark:bg-gray-900">
-                      <option :value="0">任意好友</option><option :value="9001">金牌销售</option><option :value="9002">金牌宣传</option><option :value="9003">金牌服务</option><option :value="9004">实习员工（默默搬砖）</option>
-                    </select>
-                  </label>
+                  <BaseSelect
+                    v-model="automation.automation.milk_tea_hire_duration"
+                    label="雇佣时长"
+                    :options="[
+                      { label: '4 小时', value: 1 },
+                      { label: '12 小时', value: 2 },
+                      { label: '24 小时', value: 3 },
+                    ]"
+                  />
+                  <BaseSelect
+                    v-model="automation.automation.milk_tea_hire_talent"
+                    label="雇佣类型"
+                    :options="[
+                      { label: '任意好友', value: 0 },
+                      { label: '金牌销售', value: 9001 },
+                      { label: '金牌宣传', value: 9002 },
+                      { label: '金牌服务', value: 9003 },
+                      { label: '实习员工（默默搬砖）', value: 9004 },
+                    ]"
+                  />
                 </div>
                 <p v-if="showMilkTeaBusiness" class="mt-2 text-xs text-gray-500">
                   指定类型无空闲好友时，依次选择其他空闲好友、实习员工；均不可用则等待下次检查。时长或奶茶券不足时跳过。
@@ -1664,9 +1836,11 @@ watch([travelFriendAccountId, activeModule, () => automation.value?.automation?.
   color: var(--ui-ink);
   font-size: 12px;
 }
+.travel-whitelist__search:focus,
 .travel-whitelist__search:focus-visible {
-  outline: 2px solid var(--ui-primary);
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--theme-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary) 24%, transparent);
 }
 
 .travel-whitelist__tools {

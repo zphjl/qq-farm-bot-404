@@ -6,7 +6,7 @@ const { normalizeTravelDogPriority } = require('./travel-dog-priority');
 const { normalizeTravelFoodCount, normalizeTravelToyCount } = require('./travel-carry');
 const { normalizeQingMeiSwitches } = require('./qingmei-activity-window');
 const { RESTAURANT_CHECK_MINUTES_DEFAULT, normalizeRestaurantCheckMinutes, RESTAURANT_LIMITS, normalizeRestaurantNumber } = require('./restaurant-automation');
-const { normalizeOption: normalizeRestaurantOption } = require('./restaurant-policy');
+const { normalizeOption: normalizeRestaurantOption, migrateRestaurantReplacementPolicy } = require('./restaurant-policy');
 const {
     MYSTERY_SHOP_BUY_TYPES,
     MYSTERY_SHOP_SEED_TIERS,
@@ -159,6 +159,14 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         restaurant_hire_hours: 6,
         restaurant_hire_limit: 0,
         restaurant_hire_roles: [1, 2, 3],
+        restaurant_hire_allow_no_buff: true,
+        restaurant_hire_duration_by_grade: true,
+        restaurant_hire_hours_grade0: 6,
+        restaurant_hire_hours_grade1: 6,
+        restaurant_hire_hours_grade2: 12,
+        restaurant_hire_hours_grade3: 24,
+        restaurant_auto_dismiss: false,
+        restaurant_dismiss_min_grade: 2,
         restaurant_friend_gids: [] as string[],
         restaurant_friend_blacklist: [] as string[],
         restaurant_quiet_enabled: false,
@@ -171,8 +179,10 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         restaurant_main_dish: 0,
         restaurant_side_dish: 0,
         restaurant_fallback_strategy: 'none',
-        restaurant_inventory_first: true,
-        restaurant_allow_stock_loss: false,
+        // 直接换菜实测会按美食金币全额返还剩余库存，默认优先换菜；旧默认由迁移函数处理。
+        restaurant_inventory_first: false,
+        restaurant_allow_stock_loss: true,
+        restaurant_replacement_default_v2: true,
         restaurant_decor_budget: 0,
         restaurant_auto_reveal_hint: false,
         restaurant_auto_study: false,
@@ -464,6 +474,7 @@ function cloneAccountConfig(base: Partial<AccountConfig> = DEFAULT_ACCOUNT_CONFI
         }
         // 幼崽优先顺序是数组，浅拷贝会让各账号共享同一个引用。
         if (key === 'ranch_coop_cub_priority' || key === 'ranch_shed_cub_priority'
+            || key === 'ranch_lab_animals'
             || key === 'travel_auto_invite_uids' || key === 'travel_auto_accept_uids') {
             automation[key] = [...((srcAutomation as any)[key] ?? automation[key])];
             continue;
@@ -557,7 +568,7 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = DEFAUL
         // 不能被单键补丁（/api/automation 会逐键提交）覆盖。
         const srcAutomation = migrateRanchMarketAutomation(src.automation);
         const automationPatch = source === 'stored'
-            ? migrateRanchMasterAutomation(srcAutomation)
+            ? migrateRestaurantReplacementPolicy(migrateRanchMasterAutomation(srcAutomation))
             : srcAutomation;
         for (const [k, v] of Object.entries(automationPatch)) {
             if (!ALLOWED_AUTOMATION_KEYS.has(k)) continue;
