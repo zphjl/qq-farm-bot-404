@@ -168,12 +168,13 @@ function allRobotGids(snapshot: any): Set<string> {
 const cursor = { patrol: '', study: '' };
 // 一趟偷师扫描可能因分批节流跨多轮完成：记录本趟已访问过的好友，续扫时跳过它们继续往后扫，
 // 避免排序靠前但超出预算的好友每轮都重复进出场景、后面的好友永远扫不到。
-const studyScanPass = { startedAt: 0, visited: new Set<string>(), overBudget: 0 };
+const studyScanPass = { startedAt: 0, visited: new Set<string>(), overBudget: 0, continuing: false };
 /** 清空偷师扫描进度（供测试与账号重置使用，不影响生产自动化流程）。 */
 export function resetStudyScanPass(): void {
     studyScanPass.startedAt = 0;
     studyScanPass.visited.clear();
     studyScanPass.overBudget = 0;
+    studyScanPass.continuing = false;
 }
 function hosts(snapshot: any, auto: any, kind: keyof typeof cursor, options?: { limit?: number; gids?: string[] }): string[] {
     if (!Array.isArray(snapshot.friends)) return [];
@@ -1278,7 +1279,10 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
     };
 
     const passNow = Date.now();
-    if (studyScanPass.startedAt === 0 || passNow - studyScanPass.startedAt > STUDY_SCAN_PASS_TTL_MS) {
+    // 只有上一轮因分批/超时/网关压力明确返回 incomplete 时才续扫；
+    // 任何其它结束方式（已派遣、已扫完、前置检查跳过、异常退出）下一次都重新开始一趟，
+    // 避免过期的已访名单让之后新增或恢复可偷的好友在 10 分钟 TTL 内被误跳过。
+    if (!studyScanPass.continuing || studyScanPass.startedAt === 0 || passNow - studyScanPass.startedAt > STUDY_SCAN_PASS_TTL_MS) {
         resetStudyScanPass();
         studyScanPass.startedAt = passNow;
     }
@@ -1475,8 +1479,6 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
                 cursor.study = gid;
                 scanned += 1;
                 if (rescueActive) recheckScanned += 1;
-                // 进场请求发出即视为本趟已访问（被拒/失败也计入），续扫不再重复进入同一好友。
-                studyScanPass.visited.add(gid);
                 const nextEntry = queue[queueIndex + 1];
 
                 await visit(gid, async () => {
@@ -1554,8 +1556,8 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
                         if (!dispatchedNow) dropViable(gid);
                     }
                 }, {
-                    onEnterSent: () => { attemptedAny = true; studyScanPass.visited.add(gid); },
-                    onEntered: () => { enteredCount += 1; lastEnteredAt = Date.now(); },
+                    onEnterSent: () => { attemptedAny = true; },
+                    onEntered: () => { enteredCount += 1; lastEnteredAt = Date.now(); studyScanPass.visited.add(gid); },
                     onRefused: (code: number) => {
                         unreachable += 1;
                         if (!entry.taskRecipeId) markLocked(gid, code);
@@ -1608,6 +1610,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
                 ? queue.length
                 : queue.filter(e => e.tier !== 'rescue_recheck').length;
             const checked = studyScanPass.visited.size || scanned;
+            studyScanPass.continuing = true;
             return skipped(
                 gatewayStopped
                     ? `连接压力偏大，本轮暂停偷师扫描（已核查 ${checked}/${Math.max(scanned, activeTotal)} 位好友），稍后继续`
