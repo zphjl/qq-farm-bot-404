@@ -857,6 +857,8 @@ test('core/src/services/restaurant-automation.ts 好友接待位已满或上次�
         if (input.host_gid === '1001') throw new Error('GetStudyCandidates 错误: code=1054108 上次已在该好友处偷师');
         return { candidates: [] };
     }));
+    // 自动偷师按每轮最多 4 家分批节流，扫完 1001 需要两轮。
+    await runFallback.automation.runRestaurantAutomation(ONLY_STUDY);
     await runFallback.automation.runRestaurantAutomation(ONLY_STUDY);
     assert.deepEqual(askedFallback, ['1002', '1003', '1004', '1005', '1001'], '其余好友都无果时继续扫完 1005 并兜底尝试 1001');
     assert.deepEqual(runFallback.errors, [], '对方条件不满足不算失败');
@@ -1534,13 +1536,18 @@ test('core/src/services/restaurant/auto-social.ts 超过 8 位白名单且前 10
         }
         return {};
     }), undefined, { userLevel: 58 });
-    await runA.automation.runRestaurantAutomation({
-        ...ONLY_STUDY,
-        restaurant_auto_study_fast: true,
-        restaurant_friend_gids: manyFriends.map(f => f.gid),
-        restaurant_study_limit: 50000,
-    });
-    assert.equal(scannedA.length, 11, '前 10 位全空时必须越过 8 人上限继续扫到第 11 位');
+    // 自动偷师按每轮最多 4 家分批节流，续扫跨多轮完成，直到找到第 11 位可偷好友并派出。
+    for (let round = 0; round < 5 && dispatchedA.length === 0; round++) {
+        await runA.automation.runRestaurantAutomation({
+            ...ONLY_STUDY,
+            restaurant_auto_study_fast: true,
+            restaurant_friend_gids: manyFriends.map(f => f.gid),
+            restaurant_study_limit: 50000,
+        });
+    }
+    // 分批节流下每轮重新计 scanned，找到第 11 位后可能顺带再比较 1 位剩余好友。
+    assert.ok(scannedA.length >= 11 && scannedA.length <= 12, '前 10 位全空时必须越过 8 人上限继续扫到第 11 位');
+    assert.ok(scannedA.includes('5011'), '必须实际进入第 11 位好友的餐厅');
     assert.deepEqual(dispatchedA, [{ host_gid: '5011', dish_id: 1901003 }], '只要有人能偷就一定要偷出去');
 
     // 场景 B：最优目标二次进场派遣时突遇 1054106 满位，自动回退派遣次优好友
@@ -2934,12 +2941,15 @@ test('core/src/services/restaurant/auto-social.ts 极速偷师主菜优先：越
         }
         return {};
     }));
-    await run1.automation.runRestaurantAutomation({
-        ...ONLY_STUDY,
-        restaurant_auto_study_fast: true,
-        restaurant_friend_gids: tenFriends.map(f => f.gid),
-        restaurant_study_limit: 50000,
-    });
+    // 自动偷师按每轮最多 4 家分批节流，续扫跨多轮完成，第 10 位好友的主菜在第三轮被找到并派出。
+    for (let round = 0; round < 5 && dispatched1.length === 0; round++) {
+        await run1.automation.runRestaurantAutomation({
+            ...ONLY_STUDY,
+            restaurant_auto_study_fast: true,
+            restaurant_friend_gids: tenFriends.map(f => f.gid),
+            restaurant_study_limit: 50000,
+        });
+    }
     assert.equal(scanned1.length, 10, '仅拿到配菜且仍有未扫描好友时不得在第 8 位提前截断');
     assert.deepEqual(dispatched1, [{ host_gid: '9910', dish_id: mainLv5.id }], '必须越过 8 人上限找到并派发第 10 位好友的低等级主菜');
 
