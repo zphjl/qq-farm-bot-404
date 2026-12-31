@@ -55,7 +55,7 @@ test('golden_bug_clear 只拦自动巡田，手动一键务农照旧清理', () 
 
 test('friend_golden_bug 只在捣乱分支里使用，且走已进入农场的放置通道', () => {
     const visit = read('core/src/services/friend/visit-strategy.ts');
-    const badBranch = visit.indexOf('if (badEnabled && !schedulerRef().isBadOperationLimitReached())');
+    const badBranch = visit.indexOf('if (badEnabled && badReady && !schedulerRef().isBadOperationLimitReached())');
     const goldenUse = visit.indexOf("isAutomationOn('friend_golden_bug')");
     const leaveFarm = visit.lastIndexOf('await leaveFriendFarm(gid);');
     assert.ok(badBranch > 0, '找不到捣乱分支');
