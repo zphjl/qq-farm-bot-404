@@ -18,6 +18,7 @@ const validId = (id: number) => Number.isSafeInteger(id) && id > 0 && id <= 2147
 const key = (ids: number[]) => [...ids].sort((a, b) => a - b).join(',');
 const idsOf = (ids: any): number[] => Array.isArray(ids) ? [...new Set<number>(ids.map(Number).filter(validId))] : [];
 
+// protobuf Long 跨 worker 会变成 { low, high } 对象，直接 Number() 会得到 NaN。
 function toNum(value: any): number {
     if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
     if (typeof value === 'bigint') return Number(value);
