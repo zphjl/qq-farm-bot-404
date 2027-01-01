@@ -68,7 +68,7 @@ notepad napcat-accounts.json  # 把 4 个 uin 改成真实 QQ 号
 }
 ```
 
-字段说明：`id` 是 keeper/面板里的账号 id（字母数字_-）；`uin` 是 QQ 号（5-20 位数字）；`port` 是该号 NapCat WebUI 的宿主机端口，互不重复即可；`image` 缺省 `qqfarm-napcat:latest`（由仓库 `napcat/Dockerfile` 构建，已内置 `qq-miniapp-openauth` 插件）。
+字段说明：`id` 是 keeper/面板里的账号 id（字母数字_-）；`uin` 是 QQ 号（5-20 位数字）；`port` 是该号 NapCat WebUI 的宿主机端口，互不重复即可；`image` 缺省 `qqfarm-napcat:latest`（由仓库 `napcat/Dockerfile` 构建，已内置 `qq-miniapp-openauth` 插件）；`baseImage` 是底包来源，缺省 `fanstudio2077/napcat-docker:latest`（社区维护的官方副本，见下）。
 
 真实清单与登录态目录（`napcat/data/`）已加入 `.gitignore`，不会提交。
 
@@ -79,7 +79,7 @@ notepad napcat-accounts.json  # 把 4 个 uin 改成真实 QQ 号
 ```
 
 脚本会依次：
-1. 构建 NapCat 镜像（首次较慢）；
+1. 拉取 NapCat 底包并构建镜像（首次较慢；官方 Hub 源已下架，自动按社区副本与加速源回退，详见 4.4 排障表）；
 2. 为每个账号启动一个容器 `qqfarm-napcat-<id>`，端口 `610x -> 6099`，登录态持久化在 `napcat/data/<id>/`（重启容器不用重扫）；
 3. 轮询每个号的插件状态；**未登录的号会在控制台打印 WebUI 地址和 token**：
    - 浏览器打开 `http://127.0.0.1:610x`，用打印的 token 登录 WebUI，用对应 QQ 扫码；
@@ -103,6 +103,7 @@ notepad napcat-accounts.json  # 把 4 个 uin 改成真实 QQ 号
 | `QQ_NOT_READY` / 一直等不到就绪 | 插件未加载或 QQ 未登录：`napcat logs` 看报错，确认插件白名单已注入 |
 | 扫码后马上又掉 | QQ 风控/异地：换固定设备常驻，不要频繁 logout；容器数据目录要持久化 |
 | 一个号想换绑 | 改 `napcat-accounts.json` 后 `napcat restart` + `napcat bind` |
+| NapCat 镜像构建/拉取 403 | 官方 `mlikiowa/napcat-docker` 已于 2026-11 从 Hub 下架；脚本会按社区副本 `fanstudio2077/napcat-docker` 与加速源（1ms/1panel）逐个自动尝试，仍失败时用 `NAPCAT_BASE_IMAGE` 或清单里的 `baseImage` 指向可用副本 |
 
 ## 5. 微信长凭据绑定（也只扫一次码）
 

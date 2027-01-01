@@ -482,6 +482,11 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(keeperPs1, /QQFarmKeeperAutostart/);
     assert.match(keeperPs1, /function Invoke-AutostartAction/);
     assert.match(keeperPs1, /\$SubAction -eq 'init'/);
+    assert.match(keeperPs1, /fanstudio2077\/napcat-docker/);
+    assert.match(keeperPs1, /NAPCAT_BASE_IMAGE/);
+    assert.match(keeperPs1, /qqfarm-napcat-base/);
+    const napcatExample2 = JSON.parse(fs.readFileSync(path.join(root, 'napcat-accounts.example.json'), 'utf8'));
+    assert.equal(napcatExample2.baseImage, 'fanstudio2077/napcat-docker:latest');
     assert.match(runbook, /keeper\.ps1 watch start/);
     assert.match(runbook, /autostart install/);
     const cleanScript = fs.readFileSync(path.join(root, 'clean.sh'), 'utf8');

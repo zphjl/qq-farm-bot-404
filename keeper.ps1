@@ -647,11 +647,41 @@ function Invoke-Docker {
     & $docker @Arguments
 }
 
-function Ensure-NapCatImage([string]$Image) {
+function Get-NapCatBaseCandidates($Config) {
+    $list = @()
+    if ($env:NAPCAT_BASE_IMAGE) { $list += ([string]$env:NAPCAT_BASE_IMAGE).Trim() }
+    if ($Config -and $Config.baseImage) { $list += ([string]$Config.baseImage).Trim() }
+    $list += 'fanstudio2077/napcat-docker:latest'
+    $list += 'docker.1ms.run/fanstudio2077/napcat-docker:latest'
+    $list += 'docker.1panel.live/fanstudio2077/napcat-docker:latest'
+    $list += 'mlikiowa/napcat-docker:latest'
+    $seen = @{}
+    $out = @()
+    foreach ($candidate in $list) {
+        if ($candidate -and -not $seen.ContainsKey($candidate)) { $seen[$candidate] = 1; $out += $candidate }
+    }
+    return $out
+}
+
+function Ensure-NapCatImage([string]$Image, $Config) {
     [void](Invoke-Docker @('image', 'inspect', $Image))
     if ($LASTEXITCODE -eq 0) { return }
-    Write-Info ("正在构建 NapCat 镜像 {0}（首次较慢，需下载基础镜像）..." -f $Image)
-    [void](Invoke-Docker @('build', '-f', 'napcat/Dockerfile', '-t', $Image, '.'))
+    $candidates = Get-NapCatBaseCandidates $Config
+    $baseTag = 'qqfarm-napcat-base:latest'
+    $pulledFrom = ''
+    foreach ($candidate in $candidates) {
+        Write-Info ("尝试拉取 NapCat 底包 {0}（官方 Hub 源已下架，按社区副本与加速源逐个尝试）..." -f $candidate)
+        [void](Invoke-Docker @('pull', $candidate))
+        if ($LASTEXITCODE -eq 0) {
+            [void](Invoke-Docker @('tag', $candidate, $baseTag))
+            if ($LASTEXITCODE -eq 0) { $pulledFrom = $candidate; break }
+        }
+    }
+    if (-not $pulledFrom) {
+        throw ("NapCat 底包拉取失败：官方 mlikiowa/napcat-docker 已于 2026-11 从 Docker Hub 下架，社区副本与加速源均未成功（部分加速器白名单会 403）。可设置环境变量 NAPCAT_BASE_IMAGE，或在 napcat-accounts.json 中加 'baseImage' 字段指向可用副本后重试；也可在 Docker Desktop 的 registry-mirrors 中加入 docker.1ms.run")
+    }
+    Write-Info ("底包就绪（{0}），构建最终镜像 {1} ..." -f $pulledFrom, $Image)
+    [void](Invoke-Docker @('build', '--build-arg', ("NAPCAT_IMAGE={0}" -f $baseTag), '-f', 'napcat/Dockerfile', '-t', $Image, '.'))
     if ($LASTEXITCODE -ne 0) { throw ("NapCat 镜像构建失败：{0}" -f $Image) }
     Write-Ok ("NapCat 镜像已就绪：{0}" -f $Image)
 }
@@ -780,7 +810,7 @@ function Invoke-NapCatAction([string]$SubAction) {
     }
     $config = Get-NapCatAccounts
     $image = $(if ($config.image) { [string]$config.image } else { $NapCatDefaultImage })
-    Ensure-NapCatImage $image
+    Ensure-NapCatImage $image $config
     switch ($SubAction) {
         'start' {
             foreach ($account in $config.accounts) { Start-NapCatInstance $account $image }
