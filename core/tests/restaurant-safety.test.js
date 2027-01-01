@@ -738,13 +738,13 @@ test('autoHire 雇佣前先把在岗超额厨师切换为服务员，再按新�
     assert.match(manual.notice, /从服务员调整为厨师/);
 });
 
-test('通知领取只唤醒统一调度，合并重复通知，使用后台班次，不顺带巡查或购买', async t => {
+test('任务与活动通知不再唤醒餐厅调度，避免频繁切入切出场景', async t => {
     const f = fixture(t, { restaurant_auto_task: true, restaurant_auto_restock: true, restaurant_auto_clean_trash: true });
-    const ctx = require('../dist/utils/request-context');
     let now = 100000;
     t.mock.method(Date, 'now', () => now);
     let wakes = 0;
     f.service.startRestaurantTimer(null, () => true, () => wakes++);
+    const baselineWakes = wakes;
     const notify = scene => f.network.networkEvents.emit('taskInfoNotify', f.handlers.tasks(), { globalSceneId: scene });
     notify(1);
     assert.equal(f.service.nextRunAt(), 130000);
@@ -752,25 +752,10 @@ test('通知领取只唤醒统一调度，合并重复通知，使用后台班�
     now += 500;
     notify(3);
     f.network.networkEvents.emit('activitiesChanged');
-    assert.equal(f.service.nextRunAt(), 101000);
-    assert.equal(wakes, 2);
-    await f.service.runRestaurantTick();
+    assert.equal(f.service.nextRunAt(), 130000, '通知不应提前唤醒餐厅巡查');
+    assert.equal(wakes, baselineWakes);
     assert.equal(f.calls.length, 0);
-    const classes = [];
-    f.handlers.claimTask = () => {
-        classes.push(ctx.getAmbientRequestClass());
-        return { items: [{ id: 1034, count: 1 }] };
-    };
-    now = 101000;
-    await Promise.all([f.service.runRestaurantTick(), f.service.runRestaurantTick()]);
-    assert.deepEqual(classes, ['background']);
-    assert.deepEqual(f.sent('scene'), [3, 1]);
-    for (const key of ['get', 'cleanTrash', 'restock', 'mallBuy']) assert.equal(f.sent(key).length, 0);
-    assert.equal(f.service.nextRunAt(), 130000, '保留原有巡查时间');
-    now = 130000;
-    await f.service.runRestaurantTick();
-    notify(3);
-    assert.equal(f.service.nextRunAt(), now + 60000);
+    assert.equal(f.service.nextRunAt(), 130000);
     f.service.resetSchedule();
     notify(3);
     assert.equal(f.service.nextRunAt(), Infinity);

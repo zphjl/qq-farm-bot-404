@@ -22,7 +22,7 @@ async function harness(platform, { unlockedSceneIds = [1, 2] } = {}) {
         './crypto-wasm': { bindUser: async () => steps.push('bind'), getEncryptedInitInfo: () => '' },
         './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {}, getServerTimeSec: () => 0, formatDateKeyInTimeZone: () => '1970-01-01' },
     };
-    const sandbox = { require: name => overrides[name] || realRequire(name), module: { exports: {} }, exports: {}, Buffer, console: { warn() {} }, process, steps };
+    const sandbox = { require: name => overrides[name] || realRequire(name), module: { exports: {} }, exports: {}, Buffer, console: { warn() {} }, process, steps, setTimeout: fn => { fn(); return 0; } };
     vm.runInNewContext(`${fs.readFileSync(file, 'utf8')}
         module.exports.run = async (respond, scene) => {
             ws = { readyState: 1, terminate: () => steps.push('terminate') };
