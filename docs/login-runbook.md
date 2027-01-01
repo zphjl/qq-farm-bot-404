@@ -52,8 +52,8 @@ NapCat QQ(1次)─┘   （存长凭据/重签Code）                    │
 复制模板并填入真实 QQ 号（uin）：
 
 ```powershell
-copy napcat-accounts.example.json napcat-accounts.json
-notepad napcat-accounts.json
+.\keeper.ps1 napcat init      # 从模板生成 napcat-accounts.json
+notepad napcat-accounts.json  # 把 4 个 uin 改成真实 QQ 号
 ```
 
 ```json
@@ -122,6 +122,22 @@ pnpm code-keeper bind-wx --id <账号id> --name <备注> --channel appstore2
 - 仍需人工的情况只有三类：微信授权被吊销（重新 bind-wx）、NapCat 掉线/换号（重新登录对应容器）、keeper 进程没起（先 `start keeper`）。
 - 节奏可用环境变量调：`FARM_KEEPER_RELOGIN_DELAY_MS`（默认 1200）、`FARM_KEEPER_RELOGIN_RETRY_MS`（默认 3000）。
 
+
+### 保持启动：守护与开机自启
+
+三服务是隐藏窗口的后台进程，关掉终端不会带走它们；但进程崩溃、电脑重启后没人拉起。两个开关解决：
+
+```powershell
+.\keeper.ps1 watch start      # 守护：每 20 秒巡检，连续 2 次异常自动拉起，失败按 60s→600s 退避（start all 会自动开启）
+.\keeper.ps1 autostart install  # 开机自启：登录 Windows 后自动 start all + 守护（计划任务 QQFarmKeeperAutostart）
+.\keeper.ps1 watch status     # 查看守护与三服务状态
+.\keeper.ps1 watch stop       # 停止守护
+```
+
+- `stop` / `restart` 任意服务时会**先停守护**，保证“想停就停得住”；`restart all` / `start all` 会再把守护开起来。单独 `restart bot` 后守护处于关闭状态，脚本会提示需要时再 `watch start`。
+- 守护日志：`keeper-watch.out.log`；巡检间隔可用 `WATCH_INTERVAL_SEC` 调整（最小 5 秒）。
+- NapCat 容器自带 `--restart unless-stopped`，Docker 运行时掉线会自行重启，不归守护管；`napcat stop` 停掉的容器守护也不会去动。
+- 卸载自启：`.\keeper.ps1 autostart uninstall`。
 ## 7. 更新流程（重要）
 
 按改动范围选重启对象，**更新代码后必须先构建再重启**——`keeper.ps1` 只在产物缺失时自动构建，产物已存在时直接复用旧产物：

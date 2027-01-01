@@ -88,6 +88,12 @@ QQ Farm 服务管理（唯一入口：code-keeper + session-host + 主挂机 + N
   .\keeper.ps1 napcat stop      停止全部 NapCat 容器（登录态保留在 napcat/data/）
   .\keeper.ps1 napcat restart   重启全部 NapCat 容器
   .\keeper.ps1 napcat logs      查看各 NapCat 容器最近日志
+  .\keeper.ps1 napcat init      从模板生成 napcat-accounts.json（首次使用先执行）
+  .\keeper.ps1 watch start      启动守护：三服务异常退出自动拉起（start all 会自动开启）
+  .\keeper.ps1 watch stop       停止守护（stop/restart 服务时会自动先停守护）
+  .\keeper.ps1 watch status     查看守护与各服务状态
+  .\keeper.ps1 boot             start all + 守护（供开机自启调用）
+  .\keeper.ps1 autostart install|uninstall|status   开机登录自启（Windows 计划任务）
   .\keeper.ps1 menu             交互菜单
 
 环境变量（启动前可覆盖）：
@@ -546,6 +552,10 @@ function Show-Menu {
         Write-Host ' 11. 查看最近日志'
         Write-Host ' 12. 强制重建产物（build）'
         Write-Host ' 13. NapCat 多号一键（启动+绑定）'
+        Write-Host ' 14. 开启守护（异常自动拉起）'
+        Write-Host ' 15. 停止守护'
+        Write-Host ' 16. 安装开机自启'
+        Write-Host ' 17. 卸载开机自启'
         Write-Host '  0. 退出'
         Write-Host '============================================'
         $choice = Read-Host '请输入序号后按回车'
@@ -567,6 +577,10 @@ function Show-Menu {
                 '11' { Show-ManagerLogs 'all' $Tail }
                 '12' { Invoke-ForcedBuild }
                 '13' { Invoke-NapCatAction 'all' }
+                '14' { Invoke-WatchAction 'start' }
+                '15' { Invoke-WatchAction 'stop' }
+                '16' { Invoke-AutostartAction 'install' }
+                '17' { Invoke-AutostartAction 'uninstall' }
                 default { Write-Warn '无效序号，请重新输入' }
             }
         } catch {
@@ -746,6 +760,17 @@ function Invoke-NapCatBind($Account, [string]$Token) {
 }
 
 function Invoke-NapCatAction([string]$SubAction) {
+    if ($SubAction -eq 'init') {
+        if (Test-Path -LiteralPath $NapCatAccountsFile) {
+            Write-Ok ('napcat-accounts.json 已存在：' + $NapCatAccountsFile)
+            Write-Info '编辑其中的 uin 为真实 QQ 号后，运行 .\keeper.ps1 napcat all 即可一键启动并绑定'
+        } else {
+            Copy-Item -LiteralPath (Join-Path $RepoRoot 'napcat-accounts.example.json') -Destination $NapCatAccountsFile
+            Write-Ok ('已生成 ' + $NapCatAccountsFile + '，请编辑 4 个账号的 uin 为真实 QQ 号')
+            Write-Info '填好后运行：.\keeper.ps1 napcat all（启动容器 + 扫码 + 自动绑定）'
+        }
+        return
+    }
     $config = Get-NapCatAccounts
     $image = $(if ($config.image) { [string]$config.image } else { $NapCatDefaultImage })
     Ensure-NapCatImage $image
@@ -813,6 +838,178 @@ function Invoke-NapCatAction([string]$SubAction) {
     }
 }
 
+# ===== 守护进程：保持 keeper / session-host / 主挂机 常驻 =====
+# watch start 后以后台隐藏进程运行 watchloop：周期检查三服务健康，连续 2 次异常自动拉起，失败按退避重试。
+# stop / restart 任意服务时会先停守护，避免“刚 stop 又被拉起”；start all 会自动开启守护。
+$WatchPidFile = Join-Path $RepoRoot 'keeper-watch.pid'
+$WatchOutLog = Join-Path $RepoRoot 'keeper-watch.out.log'
+$WatchErrLog = Join-Path $RepoRoot 'keeper-watch.err.log'
+$AutostartTaskName = 'QQFarmKeeperAutostart'
+$AutostartCmdFile = Join-Path $RepoRoot 'keeper-boot.cmd'
+
+function Get-WatchIntervalSec {
+    $raw = $env:WATCH_INTERVAL_SEC
+    if ($raw) {
+        $parsed = 0
+        if ([int]::TryParse([string]$raw, [ref]$parsed) -and $parsed -ge 5) { return $parsed }
+    }
+    return 20
+}
+
+function Get-WatchProcess {
+    $state = Read-PidFile $WatchPidFile
+    if (-not $state) { return $null }
+    $pidValue = 0
+    try { $pidValue = [int]$state.pid } catch { return $null }
+    if ($pidValue -le 0) { return $null }
+    $proc = Get-ProcessCommandLine $pidValue
+    if (-not $proc) { return $null }
+    if ($proc.Name -notmatch '^(powershell|pwsh)(\.exe)?$') { return $null }
+    if ($proc.CommandLine -notmatch 'watchloop') { return $null }
+    return @{ ProcessId = $pidValue; CommandLine = $proc.CommandLine; State = $state }
+}
+
+function Start-WatchService {
+    $existing = Get-WatchProcess
+    if ($existing) {
+        Write-Ok ('守护进程已在运行，PID=' + $existing.ProcessId + '（每 ' + (Get-WatchIntervalSec) + ' 秒巡检一次）')
+        return $true
+    }
+    if (Test-Path -LiteralPath $WatchPidFile) { Remove-Item -LiteralPath $WatchPidFile -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $WatchOutLog -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $WatchErrLog -Force -ErrorAction SilentlyContinue
+    $currentHost = Get-Process -Id $PID -ErrorAction SilentlyContinue
+    $psExe = if ($currentHost -and $currentHost.Path) { $currentHost.Path } else { Join-Path $PSHOME 'powershell.exe' }
+    $startArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $RepoRoot 'keeper.ps1'), '-Action', 'watchloop')
+    $proc = Start-Process -FilePath $psExe -ArgumentList $startArgs -WorkingDirectory $RepoRoot `
+        -WindowStyle Hidden -RedirectStandardOutput $WatchOutLog -RedirectStandardError $WatchErrLog -PassThru
+    Save-PidFile $WatchPidFile 'watch' $proc.Id 'keeper.ps1(watchloop)' 0
+    Write-Ok ('守护进程已启动：PID=' + $proc.Id + '，日志 ' + $WatchOutLog + '（keeper/session-host/主挂机异常退出会自动拉起）')
+    return $true
+}
+
+function Ensure-WatchRunning {
+    if (Get-WatchProcess) { return }
+    try {
+        [void](Start-WatchService)
+    } catch {
+        Write-Warn ('守护进程启动失败：' + $_.Exception.Message)
+    }
+}
+
+function Stop-WatchService {
+    $existing = Get-WatchProcess
+    if (-not $existing) {
+        if (Test-Path -LiteralPath $WatchPidFile) { Remove-Item -LiteralPath $WatchPidFile -Force -ErrorAction SilentlyContinue }
+        return $true
+    }
+    [void](Stop-ProcessTreeAndWait $existing.ProcessId '守护进程')
+    Remove-Item -LiteralPath $WatchPidFile -Force -ErrorAction SilentlyContinue
+    Write-Ok '守护进程已停止（此后服务异常不会自动拉起）'
+    return $true
+}
+
+function Invoke-WatchLoop {
+    $self = Read-PidFile $WatchPidFile
+    if (-not $self) { return }
+    $interval = Get-WatchIntervalSec
+    Write-Host ('[watch] 守护循环启动，巡检间隔 ' + $interval + ' 秒（PID=' + $PID + '）')
+    $failCounts = @{}
+    $backoffUntil = @{}
+    while ($true) {
+        $selfNow = Read-PidFile $WatchPidFile
+        if (-not $selfNow) { Write-Host '[watch] PID 文件已移除，守护退出'; break }
+        try { if ([int]$selfNow.pid -ne $PID) { Write-Host '[watch] PID 已被替换，旧守护退出'; break } } catch { break }
+        foreach ($name in @('keeper', 'host', 'bot')) {
+            $spec = Get-ManagedSpec $name
+            $proc = Get-ManagedProcess $name
+            $healthy = $false
+            if ($proc) { $healthy = Test-Health $spec.HealthUrl }
+            if ($healthy) {
+                if ($failCounts.ContainsKey($name)) { $failCounts.Remove($name) }
+                continue
+            }
+            $nowTicks = [DateTime]::UtcNow.Ticks
+            $untilTicks = 0
+            if ($backoffUntil.ContainsKey($name)) { $untilTicks = $backoffUntil[$name] }
+            if ($nowTicks -lt $untilTicks) { continue }
+            $fails = 0
+            if ($failCounts.ContainsKey($name)) { $fails = $failCounts[$name] }
+            $fails += 1
+            $failCounts[$name] = $fails
+            if ($fails -lt 2) { continue }
+            Write-Host ('[watch] ' + (Get-Date).ToString('HH:mm:ss') + ' ' + $spec.Name + ' 异常（连续 ' + $fails + ' 次），尝试拉起 ...')
+            $ok = $false
+            try { $ok = Start-ManagedService $name } catch { Write-Host ('[watch] 拉起报错：' + $_.Exception.Message) }
+            if ($ok) {
+                $failCounts.Remove($name)
+                Write-Host ('[watch] ' + $spec.Name + ' 已恢复')
+            } else {
+                $delay = [Math]::Min(600, 60 * [Math]::Pow(2, [Math]::Min(4, $fails - 2)))
+                $backoffUntil[$name] = [DateTime]::UtcNow.AddSeconds($delay).Ticks
+                Write-Host ('[watch] ' + $spec.Name + ' 拉起失败，' + $delay + ' 秒后重试')
+            }
+        }
+        Start-Sleep -Seconds $interval
+    }
+}
+
+function Invoke-WatchAction([string]$SubAction) {
+    switch ($SubAction) {
+        'start' { [void](Start-WatchService) }
+        'stop' { [void](Stop-WatchService) }
+        'status' {
+            $existing = Get-WatchProcess
+            if ($existing) {
+                Write-Ok ('守护进程运行中：PID=' + $existing.ProcessId + '，启动于 ' + $existing.State.startedAt)
+            } else {
+                Write-Warn '守护进程未运行（服务异常不会自动拉起）；开启：.\keeper.ps1 watch start'
+            }
+            Show-Status
+        }
+        default { Show-Usage; exit 2 }
+    }
+}
+
+function Invoke-BootAction {
+    $ok = Start-Target 'all'
+    if (-not $ok) { exit 1 }
+    exit 0
+}
+
+function Invoke-AutostartAction([string]$SubAction) {
+    switch ($SubAction) {
+        'install' {
+            $cmdLines = @(
+                '@echo off',
+                'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0keeper.ps1" -Action boot'
+            )
+            Set-Content -LiteralPath $AutostartCmdFile -Value $cmdLines -Encoding ASCII
+            $taskArgs = ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $RepoRoot 'keeper.ps1') + '" -Action boot')
+            & schtasks.exe /Create /F /TN $AutostartTaskName /SC ONLOGON /TR $taskArgs | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Err '计划任务创建失败；可手动以管理员运行：'
+                Write-Host ('  schtasks /Create /F /TN ' + $AutostartTaskName + ' /SC ONLOGON /TR "' + $taskArgs + '"')
+                exit 1
+            }
+            Write-Ok ('开机自启已安装：登录 Windows 后自动 start all + 守护（计划任务 ' + $AutostartTaskName + '）')
+        }
+        'uninstall' {
+            & schtasks.exe /Delete /F /TN $AutostartTaskName 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warn ('计划任务 ' + $AutostartTaskName + ' 不存在或删除失败')
+            } else {
+                Write-Ok '开机自启已卸载'
+            }
+            if (Test-Path -LiteralPath $AutostartCmdFile) { Remove-Item -LiteralPath $AutostartCmdFile -Force -ErrorAction SilentlyContinue }
+        }
+        'status' {
+            & schtasks.exe /Query /TN $AutostartTaskName 2>$null
+            if ($LASTEXITCODE -ne 0) { Write-Warn ('开机自启未安装（计划任务 ' + $AutostartTaskName + ' 不存在）；安装：.\keeper.ps1 autostart install') }
+        }
+        default { Show-Usage; exit 2 }
+    }
+}
 function Start-Target([string]$WhichName) {
     if ($WhichName -eq 'keeper') { return (Start-KeeperService) }
     if ($WhichName -eq 'host') { return (Start-HostService) }
@@ -827,10 +1024,12 @@ function Start-Target([string]$WhichName) {
         Write-Warn '主挂机启动失败，code-keeper 与 session-host 保持运行；修复问题后可单独重新启动主进程'
         return $false
     }
+    Ensure-WatchRunning
     return $true
 }
 
 function Stop-Target([string]$WhichName) {
+    Stop-WatchService | Out-Null
     if ($WhichName -eq 'keeper') { return (Stop-ManagedService 'keeper') }
     if ($WhichName -eq 'host') { return (Stop-ManagedService 'host') }
     if ($WhichName -eq 'bot') { return (Stop-ManagedService 'bot') }
@@ -876,6 +1075,7 @@ try {
             Start-Sleep -Milliseconds 500
             $okStart = Start-Target $Target
             if (-not $okStart) { exit 1 }
+            if ($Target -ne 'all') { Write-Warn '守护进程已随停止关闭；如需保持自动拉起，请运行 .\keeper.ps1 watch start' }
             exit 0
         }
         'status' {
@@ -886,6 +1086,22 @@ try {
             if (@('all', 'keeper', 'host', 'bot') -notcontains $Target) { Show-Usage; exit 2 }
             Show-ManagerLogs $Target $Tail
             exit 0
+        }
+        'watch' {
+            if (@('start', 'stop', 'status') -notcontains $Target) { Show-Usage; exit 2 }
+            Invoke-WatchAction $Target
+            exit 0
+        }
+        'autostart' {
+            if (@('install', 'uninstall', 'status') -notcontains $Target) { Show-Usage; exit 2 }
+            Invoke-AutostartAction $Target
+            exit 0
+        }
+        'boot' {
+            Invoke-BootAction
+        }
+        'watchloop' {
+            Invoke-WatchLoop
         }
         'build' {
             Invoke-ForcedBuild

@@ -150,6 +150,9 @@ Windows / Linux(pwsh) 统一使用根目录 `keeper.ps1` 管理全部服务，�
 .\keeper.ps1 status
 .\keeper.ps1 build          # 更新代码后强制重建 core + web（务必先 build 再 restart）
 .\keeper.ps1 napcat all     # 多 QQ 一键：批量启动 NapCat 容器并自动绑定（详见登录手册）
+.\keeper.ps1 napcat init    # 首次使用：生成 napcat-accounts.json 模板
+.\keeper.ps1 watch start    # 守护：服务异常自动拉起（start all 自动开启）
+.\keeper.ps1 autostart install  # 开机登录自启（Windows 计划任务）
 .\keeper.ps1 menu           # 交互菜单
 ```
 

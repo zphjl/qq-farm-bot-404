@@ -474,6 +474,13 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(runbook, /6000/);
     assert.match(fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8'), /login-runbook\.md/);
     assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /docs\/login-runbook\.md/);
+    assert.match(keeperPs1, /function Invoke-WatchLoop/);
+    assert.match(keeperPs1, /'watchloop'/);
+    assert.match(keeperPs1, /QQFarmKeeperAutostart/);
+    assert.match(keeperPs1, /function Invoke-AutostartAction/);
+    assert.match(keeperPs1, /\$SubAction -eq 'init'/);
+    assert.match(runbook, /keeper\.ps1 watch start/);
+    assert.match(runbook, /autostart install/);
     const cleanScript = fs.readFileSync(path.join(root, 'clean.sh'), 'utf8');
     assert.match(cleanScript, /qq-farm-bot-ui/);
     assert.doesNotMatch(cleanScript, /stop\.sh/, 'clean.sh 不应再依赖已移除的 stop.sh');
