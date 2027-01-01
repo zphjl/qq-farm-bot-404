@@ -58,7 +58,7 @@ interface WorkerManagerOptions {
     deleteAccount: (id: string) => void;
     onStatusSync?: (accountId: string, status: any, accountName?: string) => void;
     onWorkerLog?: (entry: any, accountId: string, accountName?: string) => void;
-    onTerminalEvent?: (accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any) => void;
+    onTerminalEvent?: (accountId: string, kind: 'kickout' | 'ws_400' | 'login_rejected' | 'disconnect', payload: any) => void;
     canAutoReloginAccount?: (accountId: string) => boolean;
 }
 
@@ -94,7 +94,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
         ? createSessionHostClient({ log: (message: string) => log('系统', message, { module: 'session-host' }) })
         : null;
 
-    function notifyTerminalRecovery(accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any): void {
+    function notifyTerminalRecovery(accountId: string, kind: 'kickout' | 'ws_400' | 'login_rejected' | 'disconnect', payload: any): void {
         if (typeof onTerminalEvent !== 'function') return;
         try {
             onTerminalEvent(accountId, kind, payload);
@@ -498,7 +498,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
             );
             stopWorker(accountId);
             // 仅官方「登录态被拒」路径算登录失效；普通 ws_close 携带 400 关闭码不触发自动连回。
-            const kind = (source === 'ws_error' && code === 400) ? 'ws_400' : 'disconnect';
+            const kind = (source === 'ws_error' && code === 400) ? 'ws_400' : source === 'login_rejected' ? 'login_rejected' : 'disconnect';
             notifyTerminalRecovery(accountId, kind, { source, code, reason, phase, diagnostics: msg.diagnostics || null });
         } else if (msg.type === 'api_response') {
             const { id, result, error } = msg;

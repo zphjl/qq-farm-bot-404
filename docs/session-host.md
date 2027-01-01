@@ -41,11 +41,11 @@ pnpm session-host           # 等价于 node core/dist/session-host/index.js
 .\keeper.ps1 status         # 查看三者 PID、端口、健康检查
 ```
 
-默认监听 `127.0.0.1:8791`。
+默认监听 `127.0.0.1:6002`。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `SESSION_HOST_PORT` | `8791` | 监听端口 |
+| `SESSION_HOST_PORT` | `6002` | 监听端口 |
 | `SESSION_HOST_HOST` | `127.0.0.1` | 监听地址；非本机监听必须同时设置 `SESSION_HOST_TOKEN` |
 | `SESSION_HOST_TOKEN` | 空 | 可选管理令牌；设置后接口需要 `Authorization: Bearer <token>` |
 | `SESSION_HOST_WORKER_SCRIPT` | `core/dist/core/worker.js` | 可选，自定义 worker 入口脚本 |
@@ -56,13 +56,13 @@ pnpm session-host           # 等价于 node core/dist/session-host/index.js
 启动主进程时设置：
 
 ```bash
-export FARM_SESSION_HOST_URL=http://127.0.0.1:8791
+export FARM_SESSION_HOST_URL=http://127.0.0.1:6002
 # 如果 session-host 设置了 SESSION_HOST_TOKEN
 export FARM_SESSION_HOST_TOKEN=<同一令牌>
 pnpm dev:core
 ```
 
-使用 `keeper.ps1` / `keeper.bat` 启动主挂机时会自动设置这两个变量（未显式提供时默认指向本机 8791）。
+使用 `keeper.ps1` 启动主挂机时会自动设置这两个变量（未显式提供时默认指向本机 6002）。
 主进程仍可同时配置 `FARM_CODE_KEEPER_URL` 用于需要取新 Code 的场景（首次启动、显式重启 worker、微信掉线重签等）。
 
 启动时如果 `session-host` 没有运行，主进程仍会启动，但 worker 无法创建；请先 `.\keeper.ps1 start host` 或直接用 `start all`。

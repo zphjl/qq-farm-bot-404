@@ -11,7 +11,7 @@ export {};
  *   list                           查看已绑定账号状态（不含凭据）
  *   remove --id <账号id>           移除绑定
  *
- * 环境变量：CODE_KEEPER_PORT（默认 8788）、CODE_KEEPER_HOST（默认 127.0.0.1）、
+ * 环境变量：CODE_KEEPER_PORT（默认 6001）、CODE_KEEPER_HOST（默认 127.0.0.1）、
  *           CODE_KEEPER_DATA_DIR（默认 core/data/code-keeper）、CODE_KEEPER_TOKEN（可选管理令牌）、
  *           CODE_KEEPER_TICK_MS（微信自动续期巡检周期，默认 60000）
  */
@@ -31,7 +31,7 @@ const { listChannels, isChannelAvailable } = require('../services/wx-login/chann
 
 const CORE_ROOT = path.resolve(__dirname, '../..');
 const DEFAULT_DATA_DIR = path.join(CORE_ROOT, 'data', 'code-keeper');
-const DEFAULT_PORT = 8788;
+const DEFAULT_PORT = 6001;
 
 function log(message: string): void {
     process.stdout.write(`[code-keeper] ${message}\n`);
@@ -89,14 +89,14 @@ function helpText(): string {
         'code-keeper：微信 / QQ 游戏登录 Code 独立保活与签发服务（仅运行在本机或可信内网）',
         '',
         '用法：',
-        '  node core/dist/code-keeper/index.js [serve] [--port 8788] [--host 127.0.0.1] [--token <令牌>] [--data-dir <目录>]',
+        '  node core/dist/code-keeper/index.js [serve] [--port 6001] [--host 127.0.0.1] [--token <令牌>] [--data-dir <目录>]',
         '  node core/dist/code-keeper/index.js bind-wx --id <账号id> [--name <名称>] [--channel appstore2]',
         '  node core/dist/code-keeper/index.js import-wx --id <账号id> [--source-id <core账号id>] [--core-data core/data] [--name <名称>]',
         '  node core/dist/code-keeper/index.js bind-qq --id <账号id> --uin <QQ号> --endpoint <插件地址> [--token <插件令牌>] [--signature <签名>] [--name <名称>] [--skip-check]',
         '  node core/dist/code-keeper/index.js list [--data-dir <目录>]',
         '  node core/dist/code-keeper/index.js remove --id <账号id>',
         '',
-        'HTTP 接口（默认 http://127.0.0.1:8788）：',
+        'HTTP 接口（默认 http://127.0.0.1:6001）：',
         '  GET  /health   存活检查',
         '  GET  /status   已绑定账号与凭据状态（不返回凭据）',
         '  POST /code     { accountId?, name?, platform?, uin? } -> 返回一次性 Code',

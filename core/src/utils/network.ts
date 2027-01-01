@@ -1205,9 +1205,14 @@ async function sendLogin(context: ConnectionContext, onLoginSuccess?: () => void
         if (!isCurrentConnection(context)) return;
         if (err) {
             log('登录', `失败: ${err.message}`);
-            if (err.message.includes('code=')) {
+            const codeMatch = /code=(\d+)/.exec(String(err.message || ''));
+            if (codeMatch) {
                 log('系统', '账号验证失败，即将停止运行...');
-                networkScheduler.setTimeoutTask('login_error_exit', 1000, () => process.exit(0));
+                // 统一走上报链路：让主进程识别为 login_rejected 终端事件，
+                // 配置 code-keeper 时可立即取新 Code 自动重新登录。
+                const rejected = Number(codeMatch[1]) || 0;
+                finalizeConnection(context, { source: 'login_rejected', code: rejected, reason: err.message });
+                try { (context.socket as any).terminate?.(); } catch {}
             }
             return;
         }

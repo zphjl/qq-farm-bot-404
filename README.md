@@ -121,8 +121,8 @@ pnpm dev
 
 `pnpm dev` 会先构建前端，再启动后端服务。启动后访问：
 
-- 本机：`http://localhost:3007`
-- 局域网：`http://<服务器 IP>:3007`
+- 本机：`http://localhost:6000`
+- 局域网：`http://<服务器 IP>:6000`
 
 如需分别启动开发服务：
 
@@ -136,42 +136,33 @@ pnpm dev:core
 
 只运行 `pnpm dev:core` 并由后端托管页面时，应先执行一次 `pnpm build:web`。
 
-### Windows 服务管理脚本（code-keeper、session-host 与主挂机）
+### 服务管理脚本（唯一入口 keeper.ps1）
 
-需要分别启停 `code-keeper`、`session-host` 和主挂机进程时，可使用根目录 `keeper.ps1`（PowerShell）或 `keeper.bat`（CMD，双击打开菜单）：
+Windows / Linux(pwsh) 统一使用根目录 `keeper.ps1` 管理全部服务，不再保留 start.bat / start.sh 等旧入口：
 
 ```powershell
 .\keeper.ps1 start all      # 依次启动 code-keeper -> session-host -> 主挂机
 .\keeper.ps1 start host     # 只起 session-host
 .\keeper.ps1 start keeper   # 只起 code-keeper
 .\keeper.ps1 start bot      # 只起主挂机
-.\keeper.ps1 stop host      # 只停 session-host
-.\keeper.ps1 stop bot       # 只停主挂机
+.\keeper.ps1 stop all       # 全部停止
+.\keeper.ps1 restart all
 .\keeper.ps1 status
+.\keeper.ps1 build          # 更新代码后强制重建 core + web（务必先 build 再 restart）
+.\keeper.ps1 napcat all     # 多 QQ 一键：批量启动 NapCat 容器并自动绑定（详见登录手册）
+.\keeper.ps1 menu           # 交互菜单
 ```
 
-详见 [docs/code-keeper.md](docs/code-keeper.md) 与 [docs/session-host.md](docs/session-host.md)。
+端口约定：面板/主服务 `6000`，code-keeper `6001`，session-host `6002`（均默认，仅本机访问；NapCat WebUI 端口见 `napcat-accounts.json`，默认从 6101 起）。
 
-### Linux 后台脚本
+详见 [docs/login-runbook.md](docs/login-runbook.md)、[docs/code-keeper.md](docs/code-keeper.md) 与 [docs/session-host.md](docs/session-host.md)。
+### Linux / macOS 源码运行
 
 ```bash
-git clone https://github.com/liyangpengs/qq-farm-bot.git
-cd qq-farm-bot
-corepack enable
-bash ./start.sh
-
-# 拉取代码后如需忽略缓存并完整重建
-bash ./start.sh --rebuild
-
-# 查看日志
-tail -f app_dev.log
-
-# 停止服务
-bash ./stop.sh
+pnpm install
+pnpm build          # 更新代码后必须重建，再重启进程
+node core/client.js # 前台运行；后台建议用 Docker Compose 或 systemd
 ```
-
-`start.sh` 会在依赖缺失或依赖清单变化时执行 `pnpm install --frozen-lockfile`，并按文件更新时间分别判断 Web、Core 是否需要重建。源码和依赖均未变化时会直接复用现有产物；`--rebuild` 可强制完整重建。脚本随后以生产模式后台运行 `node core/client.js`，日志写入 `app_dev.log`，进程号记录在 `app_dev.pid`。`stop.sh` 会校验 PID 对应的工作目录和启动命令，再停止整个服务进程组。
-
 前端类型检查已与生产构建拆分，需要单独检查时执行 `pnpm typecheck:web`。
 
 ### Docker Compose
@@ -195,7 +186,7 @@ docker compose config
 docker compose down
 ```
 
-默认访问 `http://<服务器 IP>:3007`。修改根目录 `.env` 中的 `PORT` 后，可调整宿主机映射端口：
+默认访问 `http://<服务器 IP>:6000`。修改根目录 `.env` 中的 `PORT` 后，可调整宿主机映射端口：
 
 ```dotenv
 PORT=3008
@@ -237,6 +228,8 @@ chmod +x ./qq-farm-bot
 ```
 
 ## 首次使用
+
+> 完整登录链路（code-keeper / NapCat 多号一键 / 微信长凭据 / 掉线自动重登 / 更新流程）见 [docs/login-runbook.md](docs/login-runbook.md)。
 
 1. 打开 Web 面板，使用 `admin` / `admin` 登录。
 2. 进入“设置 → 系统设置”修改管理员密码。
@@ -409,6 +402,7 @@ pnpm -C core exec tsx ../tools/audit-capture-compatibility.js <capture-dir>
 - [个人页宠物协议](docs/pet-protocols.md)
 - [口令码兑换协议与实现](docs/giftcode-20261201.md)
 - [应用宝2扫码与自动续期](docs/appstore2-implementation-outline.md)（[验收与回滚手册](docs/appstore2-acceptance.md)）
+- [登录与运行手册：扫码一次长期自动挂机](docs/login-runbook.md)
 - [Code Keeper：独立微信 / QQ Code 保活服务](docs/code-keeper.md)
 - [Session Host：独立保活账号 Worker 与游戏连接](docs/session-host.md)
 

@@ -12,12 +12,16 @@ if [[ "$SCRIPT_DIR" == "/" || ! -f "$SCRIPT_DIR/package.json" ]] \
 fi
 
 if [[ -f "$SCRIPT_DIR/app_dev.pid" ]]; then
-    if [[ ! -f "$SCRIPT_DIR/stop.sh" ]]; then
-        echo "Refusing to clean: app_dev.pid exists but stop.sh is missing." >&2
-        exit 1
+    app_pid="$(tr -d '[:space:]' < "$SCRIPT_DIR/app_dev.pid" 2>/dev/null || true)"
+    if [[ "$app_pid" =~ ^[0-9]+$ ]] && kill -0 "$app_pid" 2>/dev/null; then
+        echo "Stopping qq-farm-bot (pid $app_pid) before cleaning..."
+        kill "$app_pid" 2>/dev/null || true
+        sleep 1
+        if kill -0 "$app_pid" 2>/dev/null; then
+            kill -9 "$app_pid" 2>/dev/null || true
+        fi
     fi
-    echo "Stopping qq-farm-bot before cleaning..."
-    bash "$SCRIPT_DIR/stop.sh"
+    rm -f -- "$SCRIPT_DIR/app_dev.pid"
 fi
 
 echo "Removing everything in $SCRIPT_DIR except .git ..."

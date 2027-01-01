@@ -421,9 +421,15 @@ test('code-keeper 相关文件与脚本契约存在', () => {
         'docs/README.md',
         'README.md',
         'keeper.ps1',
-        'keeper.bat',
+        'napcat-accounts.example.json',
+        'docs/login-runbook.md',
     ];
     for (const file of files) assert.equal(fs.existsSync(path.join(root, file)), true, `缺少 ${file}`);
+    assert.equal(fs.existsSync(path.join(root, 'keeper.bat')), false, '启动脚本已合并为 keeper.ps1 单入口，不应再保留 keeper.bat');
+    assert.equal(fs.existsSync(path.join(root, 'start.sh')), false, 'start.sh 已合并进 keeper.ps1');
+    assert.equal(fs.existsSync(path.join(root, 'stop.sh')), false, 'stop.sh 已合并进 keeper.ps1');
+    assert.equal(fs.existsSync(path.join(root, 'start.bat')), false, 'start.bat 已合并进 keeper.ps1');
+    assert.equal(fs.existsSync(path.join(root, 'stop.bat')), false, 'stop.bat 已合并进 keeper.ps1');
     const startup = fs.readFileSync(path.join(root, 'core/src/runtime/account-startup.ts'), 'utf8');
     assert.match(startup, /fetchKeeperCode/);
     const recovery = fs.readFileSync(path.join(root, 'core/src/runtime/wx-kickout-recovery.ts'), 'utf8');
@@ -445,16 +451,39 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(keeperPs1, /function Stop-ManagedService/);
     assert.match(keeperPs1, /api\/game-version/);
     assert.match(keeperPs1, /function Show-Menu/);
-    const keeperBat = fs.readFileSync(path.join(root, 'keeper.bat'), 'utf8');
-    assert.match(keeperBat, /keeper\.ps1/);
-    assert.match(keeperBat, /"%~1"==""|[^%]%~1/);
+    assert.match(keeperPs1, /function Invoke-ForcedBuild/);
+    assert.match(keeperPs1, /function Invoke-NapCatAction/);
+    assert.match(keeperPs1, /napcat-accounts\.json/);
+    // 统一端口：面板 6000 / code-keeper 6001 / session-host 6002
+    assert.match(keeperPs1, /\$KeeperPort = 6001/);
+    assert.match(keeperPs1, /\$HostPort = 6002/);
+    assert.match(keeperPs1, /\$BotPort = 6000/);
+    assert.match(fs.readFileSync(path.join(root, 'core/src/controllers/admin/index.ts'), 'utf8'), /adminPort \|\| 6000/);
+    assert.match(fs.readFileSync(path.join(root, 'core/src/code-keeper/index.ts'), 'utf8'), /DEFAULT_PORT = 6001/);
+    assert.match(fs.readFileSync(path.join(root, 'core/src/session-host/index.ts'), 'utf8'), /DEFAULT_PORT = 6002/);
+    assert.match(fs.readFileSync(path.join(root, 'web/vite.config.ts'), 'utf8'), /localhost:6000/);
+    const compose = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
+    assert.match(compose, /PORT:-6000/);
+    assert.match(compose, /ADMIN_PORT=6000/);
+    const napcatExample = JSON.parse(fs.readFileSync(path.join(root, 'napcat-accounts.example.json'), 'utf8'));
+    assert.ok(Array.isArray(napcatExample.accounts) && napcatExample.accounts.length >= 1);
     assert.match(doc, /keeper\.ps1 start all/);
+    const runbook = fs.readFileSync(path.join(root, 'docs/login-runbook.md'), 'utf8');
+    assert.match(runbook, /napcat-accounts\.json/);
+    assert.match(runbook, /bind-wx/);
+    assert.match(runbook, /6000/);
+    assert.match(fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8'), /login-runbook\.md/);
+    assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /docs\/login-runbook\.md/);
+    const cleanScript = fs.readFileSync(path.join(root, 'clean.sh'), 'utf8');
+    assert.match(cleanScript, /qq-farm-bot-ui/);
+    assert.doesNotMatch(cleanScript, /stop\.sh/, 'clean.sh 不应再依赖已移除的 stop.sh');
+    assert.match(cleanScript, /app_dev\.pid/);
 });
 
 test('设置 FARM_CODE_KEEPER_URL 后 core 停用本地微信续期与掉线自动连回', async () => {
     const { createWxKickoutRecoveryService } = require('../dist/runtime/wx-kickout-recovery');
     const previous = process.env.FARM_CODE_KEEPER_URL;
-    process.env.FARM_CODE_KEEPER_URL = 'http://127.0.0.1:8788';
+    process.env.FARM_CODE_KEEPER_URL = 'http://127.0.0.1:6001';
     let service = null;
     try {
         service = createWxKickoutRecoveryService({

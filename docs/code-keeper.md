@@ -17,11 +17,11 @@ pnpm -C core build:ts
 pnpm code-keeper            # 等价于 node core/dist/code-keeper/index.js serve
 ```
 
-默认监听 `127.0.0.1:8788`，数据目录 `core/data/code-keeper/`（已被 `.gitignore` 忽略，含凭据，不要提交或外传）。
+默认监听 `127.0.0.1:6001`，数据目录 `core/data/code-keeper/`（已被 `.gitignore` 忽略，含凭据，不要提交或外传）。
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `CODE_KEEPER_PORT` | `8788` | 监听端口 |
+| `CODE_KEEPER_PORT` | `6001` | 监听端口 |
 | `CODE_KEEPER_HOST` | `127.0.0.1` | 监听地址；非本机监听必须同时设置 `CODE_KEEPER_TOKEN` |
 | `CODE_KEEPER_DATA_DIR` | `core/data/code-keeper` | 账号索引与凭据存放目录 |
 | `CODE_KEEPER_TOKEN` | 空 | 可选管理令牌；设置后 `/status`、`/code`、`/refresh` 需带 `Authorization: Bearer <token>` |
@@ -89,13 +89,13 @@ pnpm code-keeper bind-wx --help
 
 ```bash
 # Linux / macOS
-export FARM_CODE_KEEPER_URL=http://127.0.0.1:8788
+export FARM_CODE_KEEPER_URL=http://127.0.0.1:6001
 # 若 keeper 设置了 CODE_KEEPER_TOKEN
 export FARM_CODE_KEEPER_TOKEN=<同一令牌>
 pnpm dev:core
 
 # Windows PowerShell
-$env:FARM_CODE_KEEPER_URL="http://127.0.0.1:8788"
+$env:FARM_CODE_KEEPER_URL="http://127.0.0.1:6001"
 pnpm dev:core
 ```
 
@@ -105,52 +105,49 @@ pnpm dev:core
 2. keeper 成功返回新 Code：worker 用新 Code 登录，core 不读取也不修改本地微信凭据；
 3. keeper 未配置、或明确返回 `ACCOUNT_NOT_FOUND`（未绑定该账号）：回退原有逻辑（微信走本地凭据启动前换 Code，QQ 沿用旧 Code）；
 4. keeper 在线但取码失败（凭据过期/被吊销、NapCat 未登录、送回 QQ 号不一致等）：启动失败并在日志/账号日志给出原因，不静默使用已作废的旧 Code；
-5. 新增账号时刚扫码得到的新 Code（`freshCode: true`）不经过 keeper，直接用本次新 Code 启动。
+5. 新增账号时刚扫码得到的新 Code（`freshCode: true`）不经过 keeper，直接用本次新 Code 启动；
+6. 运行中 Code 失效/登录被拒（`login_rejected`、`ws_400`）、被踢下线（`kickout`）或心跳超时断线时，主进程会立即（默认 1.2 秒后）向 keeper `POST /code` 取新 Code 并自动重新启动该账号 Worker，QQ 与微信账号都适用；同一账号同一时间只会有一次取码在途。未绑定或需要重新扫码（`NEEDS_RESCAN`）、QQ 号不一致等终止错误会停止重试并写入账号日志；临时错误按 3 秒起、最长 60 秒退避重试，连续 8 次失败后停止。手动停止/删除账号或退出主进程会取消未执行的自动重登；
+7. 自动重登节奏可用环境变量调整：`FARM_KEEPER_RELOGIN_DELAY_MS`（首次延迟，默认 1200）、`FARM_KEEPER_RELOGIN_RETRY_MS`（失败退避基数，默认 3000）。
 
-开发前端只需 `pnpm -C web dev`（Vite HMR，代理到 3007），本来就不会重启 core；后端改代码后重启 core 时由 keeper 重新签发 Code。
+开发前端只需 `pnpm -C web dev`（Vite HMR，代理到 6000），本来就不会重启 core；后端改代码后重启 core 时由 keeper 重新签发 Code。
 
-> 设置 `FARM_CODE_KEEPER_URL` 后，core 会停用本地微信后台续期与被踢自动连回，避免 core 与 keeper 同时滚动同一份 refresh token；此时微信凭据的续期和重新取 Code 完全由 keeper 负责（掉线后重新点击启动即可向 keeper 取新 Code）。去掉该环境变量即恢复 core 本地模式。
+> 设置 `FARM_CODE_KEEPER_URL` 后，core 会停用本地微信后台续期与被踢自动连回，避免 core 与 keeper 同时滚动同一份 refresh token；此时微信凭据的续期和重新取 Code 完全由 keeper 负责。Code 失效/被踢/登录被拒/心跳超时后，主进程会自动向 keeper 取新 Code 重新登录（无需手动点击启动或重新扫码）；只有微信授权被吊销（需要重新 `bind-wx`）或 NapCat 掉线需要重新登录 QQ 时才需要人工处理。去掉该环境变量即恢复 core 本地模式。
 
-## 6. Windows 一键启停（PowerShell / CMD）
+## 6. 一键启停（keeper.ps1 单入口）
 
-仓库根目录提供 `keeper.ps1`（PowerShell）和 `keeper.bat`（CMD 封装），可分别或一起管理 `code-keeper`、`session-host`（见 [session-host.md](session-host.md)）与主挂机进程（`node core/client.js`）：
+仓库根目录 `keeper.ps1` 是唯一的启停入口（旧的 keeper.bat / start.bat / start.sh / stop.sh 已合并移除），管理 `code-keeper`、`session-host`（见 [session-host.md](session-host.md)）、主挂机进程（`node core/client.js`）与 NapCat 多号容器：
 
 ```powershell
-# PowerShell（可只写参数组合，也可省略 --）
 .\keeper.ps1 start all       # 启动全部：code-keeper -> session-host -> 主挂机
 .\keeper.ps1 start keeper    # 只启动 code-keeper
 .\keeper.ps1 start host      # 只启动 session-host
 .\keeper.ps1 start bot       # 只启动主挂机进程
 .\keeper.ps1 stop all        # 停止全部：主挂机 -> session-host -> code-keeper
-.\keeper.ps1 stop keeper     # 只停止 code-keeper
-.\keeper.ps1 stop host       # 只停止 session-host
-.\keeper.ps1 stop bot        # 只停止主挂机进程
 .\keeper.ps1 restart all
 .\keeper.ps1 status          # 查看 PID、端口、健康检查、数据目录
 .\keeper.ps1 logs keeper -Tail 40
+.\keeper.ps1 build           # 更新代码后强制重建 core + web（先 build 再 restart）
+.\keeper.ps1 napcat all      # 多 QQ：批量启动 NapCat 容器并自动 bind-qq（见 docs/login-runbook.md）
+.\keeper.ps1 napcat status
+.\keeper.ps1 menu            # 交互菜单
 ```
 
-```bat
-:: CMD / 双击运行（无参数会打开中文菜单）
-keeper.bat start all
-keeper.bat stop keeper
-keeper.bat status
-```
+默认端口：面板 `6000`、code-keeper `6001`、session-host `6002`（仅本机）；NapCat 各号端口在 `napcat-accounts.json` 中配置（默认 6101 起）。
 
 脚本行为：
 
 - 后台运行时使用 `node core/dist/code-keeper/index.js serve`、`node core/dist/session-host/index.js` 与 `node core/client.js`，日志写入仓库根目录 `keeper.*` / `host.*` / `bot.*`，PID 记录在 `keeper.pid` / `host.pid` / `bot.pid`；
-- 缺少 `core` / `web` 构建产物时会自动执行 `pnpm -C core build:ts`、`pnpm -C web build`；
+- 缺少 `core` / `web` 构建产物时会自动执行构建；**产物已存在时不会自动重建**——更新代码后必须先 `keeper.ps1 build` 再 restart；
 - 启动主挂机时自动把 `FARM_CODE_KEEPER_URL` / `FARM_SESSION_HOST_URL` 指向本机 keeper / session-host（若环境里已显式设置则保留），并把 `CODE_KEEPER_TOKEN` / `SESSION_HOST_TOKEN` 同步为 `FARM_CODE_KEEPER_TOKEN` / `FARM_SESSION_HOST_TOKEN`；
 - 单独启动主挂机时若 keeper 未运行会给出警告，仍可启动但不影响独立管理；启动全部会先等 keeper 健康通过再拉起主挂机；
 - 启动前检查端口占用与已在运行实例，重复启动会直接提示已运行；停止时用 `taskkill /T /F` 清理整个进程树；
-- 支持用环境变量覆盖：`ADMIN_PORT`、`CODE_KEEPER_PORT`、`CODE_KEEPER_HOST`、`CODE_KEEPER_TOKEN`、`FARM_DATA_DIR`、`CODE_KEEPER_DATA_DIR`、`FARM_CODE_KEEPER_URL`。
-
+- 支持用环境变量覆盖：`ADMIN_PORT`、`CODE_KEEPER_PORT`、`CODE_KEEPER_HOST`、`CODE_KEEPER_TOKEN`、`SESSION_HOST_PORT`、`SESSION_HOST_TOKEN`、`FARM_DATA_DIR`、`CODE_KEEPER_DATA_DIR`、`FARM_CODE_KEEPER_URL`。
 ## 7. 安全与边界
 
 - keeper 默认只监听 `127.0.0.1`；对外暴露必须设置 `CODE_KEEPER_TOKEN`，并优先放在可信内网 / 反代之后；
 - keeper 不提供任何返回长期凭据的接口，`/status` 只给脱敏信息；
 - 微信 refresh token / `loginBuffer` 被微信服务端吊销（如 `42007` / 授权范围失效）后会被标记 `blocked`，必须重新运行 `bind-wx` 或 `import-wx`；
-- QQ 本地登录态被 QQ 移除或 NapCat 掉线时 `/miniapp` 会失败，需要重新登录 NapCat；
+- QQ 本地登录态被 QQ 移除或 NapCat 掉线时 `/miniapp` 会失败；自动重登会停止重试并在账号日志给出原因，需要重新登录 NapCat；
+- 游戏客户端版本 / TSDK 升级后，旧 Worker 进程仍在使用旧代码；需要重启对应 Worker（例如通过面板重启账号，或 `keeper.ps1 restart all`）才能加载新版本。重启时由 keeper 自动签发新 Code 完成登录，不需要重新扫码或抓包；
 - keeper 自身重启不需要新 Code（它只保存凭据/配置），但重启期间 core 启动请求会失败，请先启动 keeper；
 - 本服务只解决“不用重新扫码拿 Code”，不代理游戏连接；若需要重启 core 时连 1 秒都不掉线，需要另做 WS Host（见方案 B，不在本最小版范围内）。

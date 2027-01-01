@@ -23,27 +23,27 @@ if ($Target -eq '' -or $Target -eq 'both') { $Target = 'all' }
 if ($Target -eq 'main' -or $Target -eq 'farm' -or $Target -eq 'qqfarm' -or $Target -eq 'bot-service') { $Target = 'bot' }
 if ($Target -eq 'session' -or $Target -eq 'session-host' -or $Target -eq 'sessionhost') { $Target = 'host' }
 
-$KeeperPort = 8788
+$KeeperPort = 6001
 if ($env:CODE_KEEPER_PORT) {
-    try { $KeeperPort = [int]$env:CODE_KEEPER_PORT } catch { $KeeperPort = 8788 }
+    try { $KeeperPort = [int]$env:CODE_KEEPER_PORT } catch { $KeeperPort = 6001 }
 }
 $KeeperHost = '127.0.0.1'
 if ($env:CODE_KEEPER_HOST) { $KeeperHost = [string]$env:CODE_KEEPER_HOST }
 $KeeperProbeHost = $KeeperHost
 if ($KeeperProbeHost -eq '0.0.0.0' -or $KeeperProbeHost -eq '::') { $KeeperProbeHost = '127.0.0.1' }
 
-$HostPort = 8791
+$HostPort = 6002
 if ($env:SESSION_HOST_PORT) {
-    try { $HostPort = [int]$env:SESSION_HOST_PORT } catch { $HostPort = 8791 }
+    try { $HostPort = [int]$env:SESSION_HOST_PORT } catch { $HostPort = 6002 }
 }
 $HostBind = '127.0.0.1'
 if ($env:SESSION_HOST_HOST) { $HostBind = [string]$env:SESSION_HOST_HOST }
 $HostProbeHost = $HostBind
 if ($HostProbeHost -eq '0.0.0.0' -or $HostProbeHost -eq '::') { $HostProbeHost = '127.0.0.1' }
 
-$BotPort = 3007
+$BotPort = 6000
 if ($env:ADMIN_PORT) {
-    try { $BotPort = [int]$env:ADMIN_PORT } catch { $BotPort = 3007 }
+    try { $BotPort = [int]$env:ADMIN_PORT } catch { $BotPort = 6000 }
 }
 
 $KeeperPidFile = Join-Path $RepoRoot 'keeper.pid'
@@ -69,33 +69,43 @@ function Write-Err([string]$Message) { Write-Host ('[FAIL] ' + $Message) -Foregr
 
 function Show-Usage {
     Write-Host @'
-QQ Farm 服务管理脚本（code-keeper + session-host + 主挂机进程）
+QQ Farm 服务管理（唯一入口：code-keeper + session-host + 主挂机 + NapCat 多号）
 
 用法：
-  .\keeper.ps1 start all       启动全部（先 code-keeper，再 session-host，再主挂机）
-  .\keeper.ps1 start keeper    只启动 code-keeper
-  .\keeper.ps1 start host      只启动 session-host（保活 QQ/微信 Worker 进程）
-  .\keeper.ps1 start bot       只启动主挂机进程（core/client.js）
-  .\keeper.ps1 stop all        停止全部（先主挂机，再 session-host，再 code-keeper）
-  .\keeper.ps1 stop keeper     只停止 code-keeper
-  .\keeper.ps1 stop host       只停止 session-host
-  .\keeper.ps1 stop bot        只停止主挂机进程
+  .\keeper.ps1 start all        启动全部（先 code-keeper，再 session-host，再主挂机）
+  .\keeper.ps1 start keeper     只启动 code-keeper
+  .\keeper.ps1 start host       只启动 session-host（保活 QQ/微信 Worker 进程）
+  .\keeper.ps1 start bot        只启动主挂机进程
+  .\keeper.ps1 stop all         停止全部（先主挂机，再 session-host，再 code-keeper）
   .\keeper.ps1 restart [all|keeper|host|bot]
-  .\keeper.ps1 status          查看运行状态与最近日志位置
+  .\keeper.ps1 status           查看运行状态与最近日志位置
   .\keeper.ps1 logs [all|keeper|host|bot] [-Tail 40]
+  .\keeper.ps1 build            强制重建 core 与 web 产物（更新代码后先 build 再 restart）
+  .\keeper.ps1 napcat start     按 napcat-accounts.json 批量启动 NapCat 容器（多 QQ）
+  .\keeper.ps1 napcat bind      等待各 QQ 扫码就绪并自动执行 bind-qq
+  .\keeper.ps1 napcat all       start + bind 一键完成
+  .\keeper.ps1 napcat status    查看 NapCat 容器与插件状态
+  .\keeper.ps1 napcat stop      停止全部 NapCat 容器（登录态保留在 napcat/data/）
+  .\keeper.ps1 napcat restart   重启全部 NapCat 容器
+  .\keeper.ps1 napcat logs      查看各 NapCat 容器最近日志
+  .\keeper.ps1 menu             交互菜单
 
 环境变量（启动前可覆盖）：
-  ADMIN_PORT                  主服务端口，默认 3007
-  CODE_KEEPER_PORT            code-keeper 端口，默认 8788
+  ADMIN_PORT                  主服务端口，默认 6000
+  CODE_KEEPER_PORT            code-keeper 端口，默认 6001
   CODE_KEEPER_HOST            code-keeper 监听地址，默认 127.0.0.1
   CODE_KEEPER_TOKEN           keeper 管理令牌（自动同步给主进程 FARM_CODE_KEEPER_TOKEN）
-  SESSION_HOST_PORT           session-host 端口，默认 8791
+  SESSION_HOST_PORT           session-host 端口，默认 6002
   SESSION_HOST_HOST           session-host 监听地址，默认 127.0.0.1
   SESSION_HOST_TOKEN          session-host 管理令牌（自动同步给主进程 FARM_SESSION_HOST_TOKEN）
   FARM_DATA_DIR               主进程与 session-host worker 数据目录，默认 core/data
   CODE_KEEPER_DATA_DIR        keeper 数据目录，默认 core/data/code-keeper
   FARM_CODE_KEEPER_URL        已显式设置时优先使用，否则主进程自动使用本机 keeper 地址
   FARM_SESSION_HOST_URL       已显式设置时优先使用，否则主进程自动使用本机 session-host 地址
+
+说明：
+  - 面板入口统一是 http://127.0.0.1:6000；6001/6002 仅本机内部使用，NapCat WebUI 见 napcat-accounts.json 各端口。
+  - 完整登录/更新/排障手册见 docs/login-runbook.md。
 '@
 }
 
@@ -146,6 +156,16 @@ function Ensure-WebArtifacts {
     Write-Info '未检测到 web/dist/index.html，正在执行 pnpm -C web build ...'
     $code = Invoke-Pnpm @('-C', 'web', 'build')
     if ($code -ne 0) { throw 'web 构建失败，请先手动执行 pnpm -C web build 检查' }
+}
+
+function Invoke-ForcedBuild {
+    Write-Info '强制重建 core（pnpm -C core build:ts）...'
+    $code = Invoke-Pnpm @('-C', 'core', 'build:ts')
+    if ($code -ne 0) { throw 'core 构建失败，请检查 TypeScript 错误' }
+    Write-Info '强制重建 web（pnpm -C web build）...'
+    $code = Invoke-Pnpm @('-C', 'web', 'build')
+    if ($code -ne 0) { throw 'web 构建失败，请检查前端构建错误' }
+    Write-Ok 'core 与 web 产物已重建'
 }
 
 function Get-ManagedSpec([string]$Name) {
@@ -415,7 +435,7 @@ function Start-BotService {
     if (Test-Path -LiteralPath $BotPidFile) { Remove-Item -LiteralPath $BotPidFile -Force -ErrorAction SilentlyContinue }
     $portOwner = Get-PortListenerPid $BotPort
     if ($portOwner) {
-        Write-Err ('端口 ' + $BotPort + ' 已被其他进程占用（PID=' + $portOwner + '）。如果是旧的 start.bat 启动的实例，请先运行 stop.bat 或手动停止')
+        Write-Err ('端口 ' + $BotPort + ' 已被其他进程占用（PID=' + $portOwner + '）。如果是旧入口脚本启动的实例，请先运行 .\keeper.ps1 stop bot 或手动停止')
         return $false
     }
 
@@ -524,6 +544,8 @@ function Show-Menu {
         Write-Host '  9. 查看运行状态'
         Write-Host ' 10. 重启全部'
         Write-Host ' 11. 查看最近日志'
+        Write-Host ' 12. 强制重建产物（build）'
+        Write-Host ' 13. NapCat 多号一键（启动+绑定）'
         Write-Host '  0. 退出'
         Write-Host '============================================'
         $choice = Read-Host '请输入序号后按回车'
@@ -543,6 +565,8 @@ function Show-Menu {
                 '9' { Show-Status }
                 '10' { [void](Stop-Target 'all'); Start-Sleep -Milliseconds 500; [void](Start-Target 'all') }
                 '11' { Show-ManagerLogs 'all' $Tail }
+                '12' { Invoke-ForcedBuild }
+                '13' { Invoke-NapCatAction 'all' }
                 default { Write-Warn '无效序号，请重新输入' }
             }
         } catch {
@@ -550,6 +574,242 @@ function Show-Menu {
         }
         Write-Host ''
         [void](Read-Host '按回车返回菜单')
+    }
+}
+
+# ===== NapCat 多号一键管理 =====
+# 账号清单：仓库根目录 napcat-accounts.json（模板见 napcat-accounts.example.json）：
+# { "image": "qqfarm-napcat:latest", "accounts": [ { "id": "qq1", "name": "QQ一号", "uin": "10000000001", "port": 6101 }, ... ] }
+# 每个账号一个容器，登录态持久化在 napcat/data/<id>/；端口映射到宿主机 <port>:6099。
+$NapCatAccountsFile = Join-Path $RepoRoot 'napcat-accounts.json'
+$NapCatDefaultImage = 'qqfarm-napcat:latest'
+$NapCatContainerPrefix = 'qqfarm-napcat-'
+$NapCatDataDir = Join-Path $RepoRoot 'napcat/data'
+
+function Get-NapCatAccounts {
+    if (-not (Test-Path -LiteralPath $NapCatAccountsFile)) {
+        throw ("缺少账号清单 {0}；请先复制 napcat-accounts.example.json 为 napcat-accounts.json 并填入 QQ 号" -f $NapCatAccountsFile)
+    }
+    try {
+        $config = Get-Content -LiteralPath $NapCatAccountsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        throw ("napcat-accounts.json 不是合法 JSON：{0}" -f $_.Exception.Message)
+    }
+    $accounts = @($config.accounts)
+    if ($accounts.Count -eq 0) { throw 'napcat-accounts.json 未配置任何账号' }
+    $ports = @{}
+    foreach ($account in $accounts) {
+        if (-not $account.id -or -not ($account.id -match '^[A-Za-z0-9_-]{1,40}$')) {
+            throw ("账号 id 非法：{0}（仅限字母数字_-，最长 40）" -f $account.id)
+        }
+        $uin = "$($account.uin)".Trim()
+        if ($uin -notmatch '^\d{5,20}$') { throw ("账号 {0} 的 uin 必须是 5-20 位数字" -f $account.id) }
+        $port = [int]$account.port
+        if ($port -lt 1024 -or $port -gt 65535) { throw ("账号 {0} 的端口非法：{1}" -f $account.id, $account.port) }
+        if ($ports.ContainsKey($port)) { throw ("端口重复：{0}" -f $port) }
+        $ports[$port] = $account.id
+    }
+    return @{ accounts = $accounts; image = $(if ($config.image) { [string]$config.image } else { $NapCatDefaultImage }) }
+}
+
+function Get-NapCatDocker {
+    $docker = Get-Command docker -ErrorAction SilentlyContinue
+    if (-not $docker -or -not $docker.Source) {
+        throw '未找到 docker 命令；请先安装并启动 Docker Desktop'
+    }
+    return $docker.Source
+}
+
+function Invoke-Docker {
+    param([string[]]$Arguments)
+    $docker = Get-NapCatDocker
+    & $docker @Arguments
+}
+
+function Ensure-NapCatImage([string]$Image) {
+    [void](Invoke-Docker @('image', 'inspect', $Image))
+    if ($LASTEXITCODE -eq 0) { return }
+    Write-Info ("正在构建 NapCat 镜像 {0}（首次较慢，需下载基础镜像）..." -f $Image)
+    [void](Invoke-Docker @('build', '-f', 'napcat/Dockerfile', '-t', $Image, '.'))
+    if ($LASTEXITCODE -ne 0) { throw ("NapCat 镜像构建失败：{0}" -f $Image) }
+    Write-Ok ("NapCat 镜像已就绪：{0}" -f $Image)
+}
+
+function Get-NapCatContainerName($Account) { return ($NapCatContainerPrefix + $Account.id) }
+
+function Get-NapCatContainerState([string]$ContainerName) {
+    $lines = Invoke-Docker @('ps', '-a', '--filter', ("name=^{0}$" -f $ContainerName), '--format', '{{.Names}} {{.State}}')
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $line = ($lines | Out-String).Trim()
+    if (-not $line) { return $null }
+    $parts = $line -split '\s+', 2
+    $stateText = ''
+    if ($parts.Count -gt 1) { $stateText = [string]$parts[1] }
+    return @{ name = [string]$parts[0]; state = $stateText }
+}
+
+function Start-NapCatInstance($Account, [string]$Image) {
+    $container = Get-NapCatContainerName $Account
+    $state = Get-NapCatContainerState $container
+    if ($state -and $state.state -eq 'running') {
+        Write-Ok ("{0} 已在运行（{1}）" -f $container, $Account.id)
+        return
+    }
+    if ($state) {
+        Write-Info ("启动已存在容器 {0} ..." -f $container)
+        [void](Invoke-Docker @('start', $container))
+        return
+    }
+    $dataDir = Join-Path $NapCatDataDir $Account.id
+    if (-not (Test-Path -LiteralPath $dataDir)) {
+        New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    }
+    $deviceName = if ($Account.name) { [string]$Account.name } else { [string]$Account.id }
+    Write-Info ("创建容器 {0}（端口 {1} -> 6099）..." -f $container, $Account.port)
+    [void](Invoke-Docker @(
+        'run', '-d', '--name', $container, '--restart', 'unless-stopped',
+        '-e', 'TZ=Asia/Shanghai',
+        '-e', ("NAPCAT_DEVICE_NAME={0}" -f $deviceName),
+        '-p', ("{0}:6099" -f $Account.port),
+        '-v', ("{0}:/app/napcat" -f $dataDir),
+        $Image
+    ))
+    if ($LASTEXITCODE -ne 0) { throw ("容器创建失败：{0}" -f $container) }
+}
+
+function Stop-NapCatInstance($Account) {
+    $container = Get-NapCatContainerName $Account
+    $state = Get-NapCatContainerState $container
+    if (-not $state -or $state.state -ne 'running') { return $true }
+    Write-Info ("停止容器 {0}（登录态保留在 napcat/data/{1}/）..." -f $container, $Account.id)
+    [void](Invoke-Docker @('stop', $container))
+    return $true
+}
+
+function Get-NapCatToken($Account) {
+    $container = Get-NapCatContainerName $Account
+    $lines = Invoke-Docker @('exec', $container, 'cat', '/app/napcat-auth/token')
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return (($lines | Out-String).Trim())
+}
+
+function Get-NapCatPluginStatus($Account, [string]$Token) {
+    $endpoint = "http://127.0.0.1:{0}/plugin/qq-miniapp-openauth/api/status" -f $Account.port
+    try {
+        return Invoke-RestMethod -Uri $endpoint -Headers @{ Authorization = ("Bearer {0}" -f $Token) } -TimeoutSec 5
+    } catch {
+        return $null
+    }
+}
+
+function Wait-NapCatReady($Account, [int]$TimeoutSec) {
+    $container = Get-NapCatContainerName $Account
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    $lastHintAt = [DateTime]::MinValue
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $state = Get-NapCatContainerState $container
+        if (-not $state -or $state.state -ne 'running') {
+            throw ("容器 {0} 未运行；先执行 keeper.ps1 napcat start，或用 napcat logs 查看报错" -f $container)
+        }
+        $token = Get-NapCatToken $Account
+        $status = $null
+        if ($token) { $status = Get-NapCatPluginStatus $Account $token }
+        if ($status -and $status.ok -and $status.ready) {
+            $currentUin = "$($status.uin)".Trim()
+            $expectedUin = "$($Account.uin)".Trim()
+            if ($currentUin -eq $expectedUin) {
+                Write-Ok ("{0}（{1}）QQ 已登录且插件就绪" -f $container, $Account.id)
+                return @{ token = $token; status = $status }
+            }
+            throw ("容器 {0} 当前登录的是 {1}，与配置的 {2} 不一致；请在 WebUI 登录正确 QQ 后重试" -f $container, $currentUin, $expectedUin)
+        }
+        if (([DateTime]::UtcNow - $lastHintAt).TotalSeconds -ge 30) {
+            $lastHintAt = [DateTime]::UtcNow
+            Write-Info ("等待 {0} 扫码登录：浏览器打开 http://127.0.0.1:{1}（token 见下方）或 docker logs -f {2} 里扫二维码" -f $Account.name, $Account.port, $container)
+            $tokenHint = Get-NapCatToken $Account
+            if ($tokenHint) { Write-Host ("    WebUI token（{0}）：{1}" -f $Account.id, $tokenHint) }
+        }
+        Start-Sleep -Seconds 5
+    }
+    throw ("等待 {0} 扫码超时（{1} 秒）；请完成扫码后重新执行 keeper.ps1 napcat bind" -f $Account.name, $TimeoutSec)
+}
+
+function Invoke-NapCatBind($Account, [string]$Token) {
+    Write-Info ("绑定 keeper 账号 {0}（{1}）..." -f $Account.id, $Account.name)
+    Invoke-Pnpm @('code-keeper', 'bind-qq',
+        '--id', $Account.id,
+        '--name', $Account.name,
+        '--uin', ("{0}" -f $Account.uin),
+        '--endpoint', ("http://127.0.0.1:{0}/plugin/qq-miniapp-openauth/api" -f $Account.port),
+        '--token', $Token)
+    if ($LASTEXITCODE -ne 0) { throw ("bind-qq 失败：{0}" -f $Account.id) }
+}
+
+function Invoke-NapCatAction([string]$SubAction) {
+    $config = Get-NapCatAccounts
+    $image = $(if ($config.image) { [string]$config.image } else { $NapCatDefaultImage })
+    Ensure-NapCatImage $image
+    switch ($SubAction) {
+        'start' {
+            foreach ($account in $config.accounts) { Start-NapCatInstance $account $image }
+            Write-Ok '全部 NapCat 容器已启动；未登录的 QQ 请按提示在 WebUI 扫码，然后执行 keeper.ps1 napcat bind'
+        }
+        'bind' {
+            $waitSec = [Math]::Max($TimeoutSec, 600)
+            foreach ($account in $config.accounts) {
+                $ready = Wait-NapCatReady $account $waitSec
+                Invoke-NapCatBind $account $ready.token
+            }
+            Write-Ok '全部 QQ 已绑定到 code-keeper；重启主挂机后会自动用这些号取 Code 登录'
+        }
+        'all' {
+            foreach ($account in $config.accounts) { Start-NapCatInstance $account $image }
+            $waitSec = [Math]::Max($TimeoutSec, 600)
+            foreach ($account in $config.accounts) {
+                $ready = Wait-NapCatReady $account $waitSec
+                Invoke-NapCatBind $account $ready.token
+            }
+            Write-Ok '一键完成：容器启动 + 扫码绑定；面板 http://127.0.0.1:6000 添加对应 QQ 账号即可'
+        }
+        'status' {
+            foreach ($account in $config.accounts) {
+                $container = Get-NapCatContainerName $account
+                $state = Get-NapCatContainerState $container
+                $readyText = 'n/a'
+                $uinText = 'n/a'
+                $stateText = 'missing'
+                if ($state) { $stateText = $state.state }
+                if ($state -and $state.state -eq 'running') {
+                    $token = Get-NapCatToken $account
+                    $status = Get-NapCatPluginStatus $account $token
+                    if ($status) { $readyText = "$($status.ready)"; $uinText = "$($status.uin)" } else { $readyText = 'unreachable' }
+                } else { $readyText = 'stopped' }
+                Write-Host ("{0}  id={1}  port={2}  state={3}  ready={4}  uin={5}" -f $container, $account.id, $account.port, $stateText, $readyText, $uinText)
+            }
+        }
+        'stop' {
+            foreach ($account in $config.accounts) { [void](Stop-NapCatInstance $account) }
+            Write-Ok '全部 NapCat 容器已停止（登录态保留）'
+        }
+        'restart' {
+            foreach ($account in $config.accounts) {
+                [void](Stop-NapCatInstance $account)
+                Start-NapCatInstance $account $image
+            }
+            Write-Ok '全部 NapCat 容器已重启；自动登录失效时按提示重新扫码'
+        }
+        'logs' {
+            foreach ($account in $config.accounts) {
+                $container = Get-NapCatContainerName $account
+                Write-Host ''
+                Write-Host ("===== {0}（{1}，端口 {2}）最近 {3} 行 =====" -f $container, $account.id, $account.port, $Tail)
+                [void](Invoke-Docker @('logs', '--tail', "$Tail", $container))
+            }
+        }
+        default {
+            Show-Usage
+            exit 2
+        }
     }
 }
 
@@ -625,6 +885,15 @@ try {
         'logs' {
             if (@('all', 'keeper', 'host', 'bot') -notcontains $Target) { Show-Usage; exit 2 }
             Show-ManagerLogs $Target $Tail
+            exit 0
+        }
+        'build' {
+            Invoke-ForcedBuild
+            exit 0
+        }
+        'napcat' {
+            if (@('start', 'bind', 'all', 'status', 'stop', 'restart', 'logs') -notcontains $Target) { Show-Usage; exit 2 }
+            Invoke-NapCatAction $Target
             exit 0
         }
         default {

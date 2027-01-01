@@ -68,3 +68,7 @@ protocol-captures/
 
 # Python caches
 __pycache__/
+
+# NapCat 多号实例：真实账号清单与登录态数据不提交
+/napcat-accounts.json
+/napcat/data/

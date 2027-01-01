@@ -7,33 +7,44 @@ const { createRequire } = require('node:module');
 const { loadProto, types } = require('../dist/utils/proto');
 const { CONFIG } = require('../dist/config/config');
 
-async function harness(platform, { unlockedSceneIds = [1, 2] } = {}) {
+async function harness(platform, { unlockedSceneIds = [1, 2], loginError = '' } = {}) {
     await loadProto();
     CONFIG.platform = platform;
     const file = path.resolve(__dirname, '../dist/utils/network.js');
     const realRequire = createRequire(file);
     const steps = [];
     const scenes = [];
+    const disconnected = [];
     const overrides = {
         ws: { OPEN: 1 },
         '../services/scheduler': { createScheduler: () => ({ clear() {}, clearAll() {} }) },
-        '../services/ace': { startAceRuntime: () => steps.push('ace') },
+        '../services/ace': { startAceRuntime: () => steps.push('ace'), stopAceRuntime: () => {} },
         '../services/status': { updateStatusFromLogin() {} },
-        './crypto-wasm': { bindUser: async () => steps.push('bind'), getEncryptedInitInfo: () => '' },
+        './crypto-wasm': { bindUser: async () => steps.push('bind'), getEncryptedInitInfo: () => '', getDiagnostics: () => ({}) },
         './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {}, getServerTimeSec: () => 0, formatDateKeyInTimeZone: () => '1970-01-01' },
     };
-    const sandbox = { require: name => overrides[name] || realRequire(name), module: { exports: {} }, exports: {}, Buffer, console: { warn() {} }, process, steps, setTimeout: fn => { fn(); return 0; } };
+    const sandbox = { require: name => overrides[name] || realRequire(name), module: { exports: {} }, exports: {}, Buffer, console: { warn() {} }, process, steps, disconnected, loginError, setTimeout: fn => { fn(); return 0; } };
     vm.runInNewContext(`${fs.readFileSync(file, 'utf8')}
         module.exports.run = async (respond, scene) => {
             ws = { readyState: 1, terminate: () => steps.push('terminate') };
             const context = currentConnection = { socket: ws, phase: 'authenticating', finalized: false, loginInitialized: false };
             startHeartbeat = () => steps.push('heartbeat');
             fetchUserSettings = async () => steps.push('settings');
-            finalizeConnection = () => steps.push('failed');
+            if (!loginError) {
+                finalizeConnection = () => steps.push('failed');
+            } else {
+                const originalFinalize = finalizeConnection;
+                finalizeConnection = (ctx, details) => { steps.push('failed'); originalFinalize(ctx, details); };
+            }
             sendMsg = async (_context, _service, method, body, options) => {
                 steps.push(method);
+                if (loginError && method === 'PlayerLogin') {
+                    await options.callback(new Error(loginError));
+                    return;
+                }
                 await options.callback(null, respond(method, body));
             };
+            networkEvents.on('disconnected', event => disconnected.push({ source: event.source, code: event.code, reason: event.reason, phase: event.phase }));
             sendMsgAsync = async (service, method, body) => { steps.push(method); return scene(body); };
             await sendLogin(context, () => steps.push('ready'));
         };
@@ -61,6 +72,7 @@ async function harness(platform, { unlockedSceneIds = [1, 2] } = {}) {
     };
     return {
         steps,
+        disconnected,
         run,
         tick,
         finishScene,
@@ -147,4 +159,17 @@ test('explicit historical QQ and WeChat clients retain single-stage login', asyn
             assert.equal(old.steps.at(-1), 'ready');
         }
     } finally { Object.assign(CONFIG, saved); }
+});
+
+test('rejected login code is reported as login_rejected terminal event so keeper can relogin', async () => {
+    const saved = CONFIG.platform;
+    try {
+        const h = await harness('qq', { loginError: 'gamepb.userpb.UserService.PlayerLogin 错误: code=1001 登录码已失效' });
+        await h.run;
+        assert.equal(h.steps.includes('ready'), false);
+        const event = h.disconnected.find(item => item.source === 'login_rejected');
+        assert.ok(event, '必须上报 login_rejected 断线事件');
+        assert.equal(event.code, 1001);
+        assert.equal(event.phase, 'authenticating');
+    } finally { CONFIG.platform = saved; }
 });

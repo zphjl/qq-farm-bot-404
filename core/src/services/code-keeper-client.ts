@@ -60,10 +60,16 @@ async function fetchCodeFromKeeper(account: any): Promise<any> {
         };
     }
     if (response.status === 404 || payload.code === 'ACCOUNT_NOT_FOUND') {
-        return { ok: false, skipped: true, error: String(payload.error || 'code-keeper 未绑定该账号') };
+        return {
+            ok: false,
+            skipped: true,
+            errorCode: 'ACCOUNT_NOT_FOUND',
+            error: String(payload.error || 'code-keeper 未绑定该账号'),
+        };
     }
     return {
         ok: false,
+        errorCode: String(payload.code || '').slice(0, 100),
         error: String(payload.error || `code-keeper 返回 HTTP ${response.status}`).slice(0, 300),
     };
 }

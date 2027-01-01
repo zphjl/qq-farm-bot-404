@@ -132,8 +132,8 @@ test('数据提供者使用操作序号保护启停竞态', () => {
     assert.match(source, /isCurrentIntent/);
 });
 
-test('start.sh 覆盖新增核心模块，systemd 部署文档明确构建前置', () => {
-    assert.match(read('start.sh'), /CORE_NEW_MODULE_OUTPUTS/);
+test('启动入口合并为 keeper.ps1 后，systemd 部署文档仍明确构建前置', () => {
+    assert.match(read('keeper.ps1'), /function Invoke-ForcedBuild/);
     assert.match(read('docs/wechat-connection.md'), /systemd/);
     assert.match(read('docs/wechat-connection.md'), /ExecStartPre|构建/);
 });

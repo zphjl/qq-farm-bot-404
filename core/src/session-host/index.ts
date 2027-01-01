@@ -4,7 +4,7 @@ export {};
  * session-host 独立进程入口。
  *
  * 环境变量：
- *   SESSION_HOST_PORT       默认 8791
+ *   SESSION_HOST_PORT       默认 6002
  *   SESSION_HOST_HOST       默认 127.0.0.1（监听非本机必须设置 SESSION_HOST_TOKEN）
  *   SESSION_HOST_TOKEN      可选管理令牌
  *   SESSION_HOST_WORKER_SCRIPT  可选自定义 worker 入口脚本
@@ -14,7 +14,7 @@ export {};
 const path = require('node:path');
 const { createSessionHostServer } = require('./server');
 
-const DEFAULT_PORT = 8791;
+const DEFAULT_PORT = 6002;
 
 function log(message: string): void {
     process.stdout.write(`[session-host] ${message}\n`);

@@ -11,6 +11,7 @@ const { createRuntimeState } = require('./runtime-state');
 const { createSceneLogStore } = require('./scene-log-store');
 const { createWorkerManager } = require('./worker-manager');
 const { createWxKickoutRecoveryService } = require('./wx-kickout-recovery');
+const { createKeeperRecoveryService } = require('./keeper-recovery');
 const { createAccountStartupService } = require('./account-startup');
 const { WxLoginService } = require('../services/wx-login/service');
 const { getNativeWxLoginCode } = require('../services/wx-login/native-protocol');
@@ -63,6 +64,11 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
 
     const sceneLogs = createSceneLogStore();
 
+    function autoReloginCapableFor(accountId: string): boolean {
+        if (keeperRecovery && keeperRecovery.isManagedByKeeper()) return keeperRecovery.canAutoRelogin(accountId);
+        return !!wxRecovery && wxRecovery.canAutoRelogin(accountId);
+    }
+
     const reloginReminder = createReloginReminderService({
         store,
         sendPushooMessage,
@@ -77,6 +83,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
 
     const wxLogin = new WxLoginService();
     let wxRecovery: any = null;
+    let keeperRecovery: any = null;
 
     const { startWorker, stopWorker, restartWorker, callWorkerApi } = createWorkerManager({
         fork,
@@ -105,14 +112,14 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
             runtimeEvents.emit('worker_log', { entry, accountId, accountName });
             if (onLog) onLog(entry, accountId, accountName);
         },
-        onTerminalEvent: (accountId: string, kind: 'kickout' | 'ws_400' | 'disconnect', payload: any) => {
+        onTerminalEvent: (accountId: string, kind: 'kickout' | 'ws_400' | 'login_rejected' | 'disconnect', payload: any) => {
+            if (keeperRecovery && keeperRecovery.isManagedByKeeper()) {
+                return keeperRecovery.onTerminalEvent(accountId, kind, payload);
+            }
             if (!wxRecovery) return false;
             return wxRecovery.onTerminalEvent(accountId, kind, payload);
         },
-        canAutoReloginAccount: (accountId: string) => {
-            if (!wxRecovery) return false;
-            return wxRecovery.canAutoRelogin(accountId);
-        },
+        canAutoReloginAccount: (accountId: string) => autoReloginCapableFor(accountId),
     });
 
     wxRecovery = createWxKickoutRecoveryService({
@@ -131,6 +138,14 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         ),
         refreshLoginBuffer: (credential: any, refreshOptions?: any) => wxLogin.refreshLoginBuffer(credential, refreshOptions),
         refreshOAuthToken: (credential: any, refreshOptions?: any) => wxLogin.refreshOAuthToken(credential, refreshOptions),
+        log,
+        addAccountLog,
+    });
+
+    keeperRecovery = createKeeperRecoveryService({
+        store,
+        startWorker,
+        isAccountRunning: (accountId: string) => !!workers[accountId],
         log,
         addAccountLog,
     });
@@ -166,9 +181,9 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         startWorker,
         stopWorker,
         restartWorker,
-        onManualStart: (accountId: string) => wxRecovery?.onManualStart(accountId),
-        onManualStop: (accountId: string) => wxRecovery?.onManualStop(accountId),
-        onAccountDeleted: (accountId: string) => wxRecovery?.forgetAccount(accountId),
+        onManualStart: (accountId: string) => { keeperRecovery?.cancel(accountId); wxRecovery?.onManualStart(accountId); },
+        onManualStop: (accountId: string) => { keeperRecovery?.cancel(accountId); wxRecovery?.onManualStop(accountId); },
+        onAccountDeleted: (accountId: string) => { keeperRecovery?.cancel(accountId); wxRecovery?.forgetAccount(accountId); },
         onWxCredentialBound: (accountId: string) => {
             const status = wxRecovery?.bindCredential(accountId);
             broadcastConfigToWorkers(accountId);
@@ -199,7 +214,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
             if (targetId && String(accId) !== targetId) continue;
             const snapshot = {
                 ...buildConfigSnapshotForAccount(accId),
-                autoReloginCapable: !!(wxRecovery && wxRecovery.canAutoRelogin(accId)),
+                autoReloginCapable: autoReloginCapableFor(accId),
             };
             try {
                 (worker as any).process.send({ type: 'config_sync', config: snapshot });
@@ -250,6 +265,7 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
 
     /** 停服清理：撤销预检/连回定时器并停止 Worker，避免遗留句柄拖住退出。 */
     function shutdown(): void {
+        if (keeperRecovery) keeperRecovery.shutdown();
         if (wxRecovery) wxRecovery.shutdown();
         stopAllAccounts();
     }
