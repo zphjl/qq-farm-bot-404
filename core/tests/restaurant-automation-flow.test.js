@@ -182,7 +182,8 @@ test('changing the interval or switch reschedules the unified timer without regi
     h.auto.restaurant_auto_enabled = true;
     start();
     assert.equal(h.module.nextRunAt(), 135000);
-    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 1);
+    // 通知触发的小轮领取已停用，定时器启动后不应再注册 taskInfoNotify 监听。
+    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 0);
     assert.deepEqual(calls, [], '餐厅不再注册独立周期定时器');
 });
 
@@ -276,6 +277,21 @@ test('paid goods are rechecked for currency, price and reward before buying', as
     assert.deepEqual(h.purchases(), []);
 });
 
+test('任务与活动通知不再单独切入餐厅场景领取，由定时巡查统一处理', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000000 });
+    const h = harness({ restaurant_auto_activity_claim: true, restaurant_interval_minutes: 30 });
+    const scheduler = { clear() {}, has: () => false, setTimeoutTask() {}, setIntervalTask() {} };
+    h.module.startRestaurantTimer(scheduler, () => true, () => {}, () => true, false);
+    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 0);
+    assert.equal(h.network.networkEvents.listenerCount('activitiesChanged'), 0);
+    const before = h.module.nextRunAt();
+    h.network.networkEvents.emit('taskInfoNotify', {
+        growth_tasks: [{ is_unlocked: true, is_claimed: false, total_progress: 1, progress: 1 }],
+    }, { globalSceneId: 3 });
+    h.network.networkEvents.emit('activitiesChanged');
+    assert.equal(h.module.nextRunAt(), before);
+    assert.deepEqual(h.views, []);
+});
 test('recall refreshes study seats; a local skip does not start the host visit cooldown', async () => {
     for (const recall of [true, false]) {
         const h = harness({ restaurant_auto_recall_study: recall, restaurant_auto_study: true, restaurant_friend_gids: ['42'] });
