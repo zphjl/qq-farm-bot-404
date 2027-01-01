@@ -44,19 +44,12 @@ interface RuntimeConfig extends SystemConfig {
 
 // clientVersion 由 CONFIG.clientVersion 动态获取，不写死在预设中
 // Verified in the official QQ PlayerLogin and Handshake from the 2026-11-27/28 capture (session-1795793391966).
-// 2026-12-05: client updated to 1.18.0.6_20261201 (wss://gate-obt.nqf.qq.com/prod/ws?ver=1.18.0.6_20261201).
-// 2026-12-13: client updated to 1.18.1.19_20261210 — read from the official miniapp config asset
-// (assets/resources/import/27/270bcfa0…json): { "version": "1.18.1.19", "proto": "20261210" }.
-// 2026-12-18 晚: QQ 包更新到 1.18.2.25（config.version=1.18.2.25, proto=20261218），
-// 与微信 97 包同为 1.18.2.25_20261218；QQ TSDK 同时换到 v3.9.0.1797585980。
-// 仓库沿用“版本_协议日期”拼法；12-11 构建的 1.18.1.14 + 20261210 已验证与线上一致。
-// 2026-12-31: QQ 官方包 config.version=1.19.0.10 + proto=20261228（assets/resources/import/27/...json，
-// projectname=client_1.19.0.10）；QQ TSDK 同步换到 v3.9.0.1798627191。
-const DEFAULT_CLIENT_VERSION = '1.19.0.10_20261228';
-const DEFAULT_CLIENT_VERSION_UPDATED_AT = 1798703206000;
-// 2026-12-31: QQ 与微信默认版本统一为 1.19.0.10_20261228（微信 WASM 沿用 1.19.0.8 包 v3.9.0.1798454949）。
-const DEFAULT_WX_CLIENT_VERSION = '1.19.0.10_20261228';
-const DEFAULT_WX_CLIENT_VERSION_UPDATED_AT = 1798703206000;
+// 2027-01-01: QQ 官方包 config.version=1.19.0.12 + proto=20261228（assets/resources/import/27/...json，projectname=client_1.19.0.12）。
+const DEFAULT_CLIENT_VERSION = '1.19.0.12_20261228';
+const DEFAULT_CLIENT_VERSION_UPDATED_AT = 1798735479000;
+// 2027-01-01: QQ 与微信默认版本统一为 1.19.0.12_20261228。
+const DEFAULT_WX_CLIENT_VERSION = '1.19.0.12_20261228';
+const DEFAULT_WX_CLIENT_VERSION_UPDATED_AT = 1798735479000;
 const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
 
 // 曾经作为内置默认版本发布过的版本号。升级内置默认值时，旧配置里残留的这些
