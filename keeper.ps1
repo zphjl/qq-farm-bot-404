@@ -71,6 +71,8 @@ function Show-Usage {
     Write-Host @'
 QQ Farm 服务管理（唯一入口：code-keeper + session-host + 主挂机 + NapCat 多号）
 
+双击 keeper.bat 可打开交互菜单（不带参数即菜单，带参数则直通执行）。
+
 用法：
   .\keeper.ps1 start all        启动全部（先 code-keeper，再 session-host，再主挂机）
   .\keeper.ps1 start keeper     只启动 code-keeper
@@ -538,6 +540,7 @@ function Show-Menu {
         Write-Host ''
         Write-Host '============================================'
         Write-Host '  QQ Farm 服务管理（keeper + session-host + 主挂机）'
+        Write-Host '  首次挂 QQ：先选 19 生成账号清单并填 QQ 号，再选 13'
         Write-Host '============================================'
         Write-Host '  1. 启动全部（keeper -> session-host -> 主挂机）'
         Write-Host '  2. 停止全部（主挂机 -> session-host -> keeper）'
@@ -556,6 +559,8 @@ function Show-Menu {
         Write-Host ' 15. 停止守护'
         Write-Host ' 16. 安装开机自启'
         Write-Host ' 17. 卸载开机自启'
+        Write-Host ' 18. 查看 NapCat 多号状态'
+        Write-Host ' 19. 生成 NapCat 账号清单模板'
         Write-Host '  0. 退出'
         Write-Host '============================================'
         $choice = Read-Host '请输入序号后按回车'
@@ -581,6 +586,8 @@ function Show-Menu {
                 '15' { Invoke-WatchAction 'stop' }
                 '16' { Invoke-AutostartAction 'install' }
                 '17' { Invoke-AutostartAction 'uninstall' }
+                '18' { Invoke-NapCatAction 'status' }
+                '19' { Invoke-NapCatAction 'init' }
                 default { Write-Warn '无效序号，请重新输入' }
             }
         } catch {

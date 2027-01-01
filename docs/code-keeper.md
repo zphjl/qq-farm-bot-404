@@ -115,7 +115,7 @@ pnpm dev:core
 
 ## 6. 一键启停（keeper.ps1 单入口）
 
-仓库根目录 `keeper.ps1` 是唯一的启停入口（旧的 keeper.bat / start.bat / start.sh / stop.sh 已合并移除），管理 `code-keeper`、`session-host`（见 [session-host.md](session-host.md)）、主挂机进程（`node core/client.js`）与 NapCat 多号容器：
+仓库根目录 `keeper.ps1` 是唯一的启停入口（start.bat / start.sh / stop.sh 已合并移除；`keeper.bat` 仅作为双击打开交互菜单的启动器，不带参数进菜单、带参数直通执行），管理 `code-keeper`、`session-host`（见 [session-host.md](session-host.md)）、主挂机进程（`node core/client.js`）与 NapCat 多号容器：
 
 ```powershell
 .\keeper.ps1 start all       # 启动全部：code-keeper -> session-host -> 主挂机

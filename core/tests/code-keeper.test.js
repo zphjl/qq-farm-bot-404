@@ -425,7 +425,10 @@ test('code-keeper 相关文件与脚本契约存在', () => {
         'docs/login-runbook.md',
     ];
     for (const file of files) assert.equal(fs.existsSync(path.join(root, file)), true, `缺少 ${file}`);
-    assert.equal(fs.existsSync(path.join(root, 'keeper.bat')), false, '启动脚本已合并为 keeper.ps1 单入口，不应再保留 keeper.bat');
+    const keeperBat = fs.readFileSync(path.join(root, 'keeper.bat'), 'utf8');
+    assert.match(keeperBat, /keeper\.ps1/);
+    assert.match(keeperBat, /menu/);
+    assert.match(keeperBat, /%~1/);
     assert.equal(fs.existsSync(path.join(root, 'start.sh')), false, 'start.sh 已合并进 keeper.ps1');
     assert.equal(fs.existsSync(path.join(root, 'stop.sh')), false, 'stop.sh 已合并进 keeper.ps1');
     assert.equal(fs.existsSync(path.join(root, 'start.bat')), false, 'start.bat 已合并进 keeper.ps1');

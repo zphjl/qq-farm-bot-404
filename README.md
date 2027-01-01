@@ -138,7 +138,7 @@ pnpm dev:core
 
 ### 服务管理脚本（唯一入口 keeper.ps1）
 
-Windows / Linux(pwsh) 统一使用根目录 `keeper.ps1` 管理全部服务，不再保留 start.bat / start.sh 等旧入口：
+Windows / Linux(pwsh) 统一使用根目录 `keeper.ps1` 管理全部服务（**双击 `keeper.bat` 打开中文菜单即可选择功能**，无需记命令；start.sh 等旧入口已移除）：
 
 ```powershell
 .\keeper.ps1 start all      # 依次启动 code-keeper -> session-host -> 主挂机

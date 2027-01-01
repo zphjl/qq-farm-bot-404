@@ -35,7 +35,7 @@ NapCat QQ(1次)─┘   （存长凭据/重签Code）                    │
 
 1. 安装 Node 20+、pnpm（或 corepack）、Docker Desktop（跑 NapCat 用）。
 2. 克隆仓库后 `pnpm install`。
-3. 构建并启动三个服务：
+3. 构建并启动三个服务（也可以随时**双击 `keeper.bat`** 打开中文菜单，选序号操作，无需记命令）：
    ```powershell
    .\keeper.ps1 build        # 首次或更新代码后构建 core + web
    .\keeper.ps1 start all    # keeper -> session-host -> 主挂机

@@ -283,6 +283,7 @@ test('session-host 相关源码与脚本契约存在', () => {
         'docs/README.md',
         'README.md',
         'keeper.ps1',
+        'keeper.bat',
     ];
     for (const file of files) assert.equal(fs.existsSync(path.join(root, file)), true, `缺少 ${file}`);
     const server = fs.readFileSync(path.join(root, 'core/src/session-host/server.ts'), 'utf8');
