@@ -253,8 +253,8 @@ test('网关取证接线：流量计 / 停顿探针 / TCP 快照 / 心跳恢复 
     // 入站分账：回包与推送分开记
     assert.match(network, /trafficMeter\.recordInbound\('push'\)/);
     assert.match(network, /trafficMeter\.recordInbound\('response'\)/);
-    // 出站按班次记账
-    assert.match(network, /trafficMeter\.recordOutbound\(request\.requestClass, request\.methodName\)/);
+    // 出站按班次记账（写入链统一记账：有在途请求取请求班次，无回包请求取环境班次）
+    assert.match(network, /trafficMeter\.recordOutbound\((?:request\.requestClass, request\.methodName|pending \? pending\.requestClass : getAmbientRequestClass\(\), methodName)\)/);
     // 每分钟流量快照 + 停顿探测
     assert.match(network, /'traffic_stats'/);
     assert.match(network, /stallProbe\.tick\(\)/);
