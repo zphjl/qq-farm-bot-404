@@ -103,7 +103,7 @@ notepad napcat-accounts.json  # 把 4 个 uin 改成真实 QQ 号
 | `QQ_NOT_READY` / 一直等不到就绪 | 插件未加载或 QQ 未登录：`napcat logs` 看报错，确认插件白名单已注入 |
 | 扫码后马上又掉 | QQ 风控/异地：换固定设备常驻，不要频繁 logout；容器数据目录要持久化 |
 | 一个号想换绑 | 改 `napcat-accounts.json` 后 `napcat restart` + `napcat bind` |
-| NapCat 镜像构建/拉取 403 | 官方 `mlikiowa/napcat-docker` 已于 2026-11 从 Hub 下架；脚本会按社区副本 `fanstudio2077/napcat-docker` 与加速源（1ms/1panel）逐个自动尝试，仍失败时用 `NAPCAT_BASE_IMAGE` 或清单里的 `baseImage` 指向可用副本 |
+| NapCat 镜像构建/拉取 403 | 官方 `mlikiowa/napcat-docker` 已于 2026-11 从 Hub 下架且 NapCat 官方停止维护；脚本按社区副本与加速源自动尝试，仍失败时用 `NAPCAT_BASE_IMAGE` 或清单里的 `baseImage` 指向可用副本。可用 `bash tools/napcat-mirror-probe.sh` 探测社区副本是否恢复（输出 FOUND 即可用） |
 
 ## 5. 微信长凭据绑定（也只扫一次码）
 
