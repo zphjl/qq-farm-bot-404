@@ -332,7 +332,7 @@ test('a fresh eligible recipe can start without hints; only one research starts 
     assert.deepEqual(h.report().pending, []);
 });
 
-test('failed combinations are not replayed; keep confirmed matches and stop when pool is exhausted', async () => {
+test('failed combinations are not replayed; confirmed matches keep guiding combinations until the pool is exhausted', async () => {
     const h = recipeHarness();
     h.replies.trial = {
         matched: false,
@@ -343,10 +343,24 @@ test('failed combinations are not replayed; keep confirmed matches and stop when
             { ingredient_id: 4, match: false },
         ],
     };
+    const keyOf = ids => [...ids].sort((a, b) => a - b).join(',');
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial', 'trial']);
-    assert.deepEqual(h.routes.map(([, request]) => request.ingredient_ids), [[1, 2, 3, 4], [2, 5, 6, 7], [2, 8, 9, 10]]);
+    const firstRound = h.routes.map(([, request]) => request.ingredient_ids);
+    assert.equal(firstRound.length, 30, '单轮试配上限为 30 次');
+    assert.equal(new Set(firstRound.map(keyOf)).size, firstRound.length, '同一轮内不得重放已失败组合');
+    // 已确认命中的食材 2 会优先进入后续组合。
+    assert.ok(firstRound.every(ids => ids.includes(2)));
+
+    for (let i = 0; i < 8; i++) {
+        if (/没有新的试配组合/.test(String(h.report()?.lastMessage || ''))) break;
+        await h.run();
+    }
+    const all = h.routes.map(([, request]) => request.ingredient_ids);
+    assert.equal(new Set(all.map(keyOf)).size, all.length, '跨轮不得重放已失败组合');
+    assert.equal(all.length, 210, '10 选 4 的组合全部试完后停止');
+    assert.match(String(h.report()?.lastMessage || ''), /没有新的试配组合|已试做/);
     await h.run();
+    assert.equal(h.routes.length, all.length, '组合池耗尽后不再发起试配');
     assert.match(h.report().lastMessage, /没有新的试配组合/);
 });
 
@@ -355,18 +369,20 @@ test('a rejected previous recipe can use one authorized hint and then recheck th
     const good = h.replies.trial;
     h.replies.trial = { matched: false };
     await h.run();
+    const firstRound = h.routes.length;
+    assert.ok(firstRound >= 1 && h.actions().every(action => action === 'trial'));
     h.recipe.trialProgress = { ingredientIds: [4, 3, 2, 1], canReveal: true, failCount: 1 };
     h.replies.trial = good;
     h.snapshot.bag.allItems.at(-1).count = 100;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial', 'revealRecipe', 'trial']);
+    assert.deepEqual(h.actions().slice(firstRound), ['revealRecipe', 'trial']);
     assert.equal(h.report().spent, 10);
     const firstDebit = h.ledgerWrites.find(w => w.spent === 10 && !w.pending.length);
     assert.deepEqual(firstDebit.trials[1902004].known, [2, 6, 8, 9]);
     h.snapshot.bag.allItems.at(-1).count = 1000;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial', 'revealRecipe', 'trial', 'trial', 'research']);
-    assert.deepEqual(h.routes[4][1].ingredient_ids, [2, 6, 8, 9]);
+    assert.deepEqual(h.actions().slice(firstRound), ['revealRecipe', 'trial', 'trial', 'research']);
+    assert.deepEqual(h.routes.at(-2)[1].ingredient_ids, [2, 6, 8, 9]);
     assert.equal(h.report().spent, 130);
 });
 
@@ -386,16 +402,14 @@ test('no paid hints with a reserve, daily limit or disabled permission; no work 
     assert.match(h.report().lastMessage, /研发中/);
 });
 
-test('unaffordable recipes cannot monopolize the two trial slots', async () => {
+test('unaffordable recipes cannot monopolize the trial slots of a round', async () => {
     const h = recipeHarness();
     h.snapshot.recipes.push({ ...h.recipe, recipeId: 1902003, level: 5 }, { ...h.recipe, recipeId: 1902002, level: 3 });
     h.replies.trial = ({ dish_id }) => ({ matched: true, research_cost: { id: 1034, count: dish_id === 1902002 ? 120 : 5000 } });
     h.replies.research.recipe.dish_id = 1902002;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial']);
-    await h.run();
     assert.deepEqual(h.actions(), ['trial', 'trial', 'trial', 'research']);
-    assert.equal(h.routes.at(-1)[1].dish_id, 1902002);
+    assert.equal(h.routes.at(-1)[1].dish_id, 1902002, '买不起的高等级菜不能挡住同轮可负担的菜');
 });
 
 test('absent, invalid or unaffordable quotes never authorize research', async () => {

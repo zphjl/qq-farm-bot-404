@@ -8,6 +8,8 @@ const { getUserState } = require('../../utils/network');
 const { logWarn } = require('../../utils/utils');
 const { activeStudyTaskTargets, isBotAvatarUrl } = require('./study-targets');
 const { getCachedRestaurantFriends, getRestaurantFriendRoster } = require('./friend-roster');
+const { observeRestaurantBag } = require('../currency-ledger');
+const { observeRestaurantProfile } = require('../stats');
 
 async function optional(label: string, run: () => Promise<any>): Promise<{ ok: boolean, data?: any, error?: string }> {
     try {
@@ -39,6 +41,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     if (!raw || !mapped.info.name) {
         return { exists: false, canCreate: true, view, fetchedAt: Date.now() };
     }
+    observeRestaurantProfile(mapped.info.exp);
     const lastOfflineSettlement = mapped.offlineSettlement
         ? (typeof recordOfflineSettlement === 'function'
             ? (recordOfflineSettlement(raw?.offline_settlement) || (typeof getLastOfflineSettlement === 'function' ? getLastOfflineSettlement() : null))
@@ -75,6 +78,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     const studyResult = needStudy ? await optional('偷师进度', () => rpc('studyDispatches')) : { ok: true, data: null };
     const bagResult = needBag ? await optional('餐厅仓库', () => rpc('bag', { global_scene_id: 3 })) : { ok: true, data: null };
     const bag = bagResult.ok ? model.mapBag(bagResult.data, 3) : { capacity: 0, usedSlots: 0, items: [], virtualItems: [], allItems: [] };
+    if (bagResult.ok) observeRestaurantBag(String(process.env.FARM_ACCOUNT_ID || ''), bag.allItems || []);
     const mallBalances = new Map<number, number>();
     if (needMall) {
         for (const item of bag.allItems || []) {
@@ -84,6 +88,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     }
     const buildResult = needBuild ? await optional('装修仓库', () => rpc('buildInventory')) : { ok: true, data: null };
     const limitResult = needBuild ? await optional('装修上限', () => rpc('furnitureLimits')) : { ok: true, data: null };
+    const decorRewardsResult = needBuild ? await optional('装修等级门槛', () => rpc('decorRewards')) : { ok: true, data: null };
     const learnersResult = view === 'personal' ? await optional('偷师收益', () => rpc('hostLearners')) : { ok: true, data: null };
     const careerResult = view === 'personal'
         ? await optional('餐厅生涯', () => getRestaurantCareerInfo(getUserState().gid))
@@ -126,24 +131,66 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     const employReply = employResult.ok ? employResult.data : null;
     const employerState = employReply?.employer_state;
     const employeeState = employReply?.employee_state;
+    const dedupeEmployees = (list: any[]): any[] => {
+        const byKey = new Map<string, any>();
+        for (const emp of list) {
+            if (!emp) continue;
+            const empId = String(emp.employmentId || '').trim();
+            const instId = String(emp.instanceId || '').trim();
+            const uid = String(emp.person?.uid || '').trim();
+            const key = empId && empId !== '0'
+                ? `e:${empId}`
+                : instId && instId !== '0'
+                    ? `i:${instId}`
+                    : (Number(emp.person?.source) === 2 && uid && uid !== '0')
+                        ? `f:${uid}`
+                        : `n:${Number(emp.staffCfgId || 0)}:${Number(emp.role || 0)}:${Number(emp.expireAt || 0)}`;
+            const prev = byKey.get(key);
+            if (!prev || (prev.expired && !emp.expired)) byKey.set(key, emp);
+        }
+        return Array.from(byKey.values());
+    };
+    const employStaffs = Array.isArray(employerState?.staffs)
+        ? employerState.staffs.map(model.mapEmployee).filter(Boolean)
+        : null;
+    const employQuotas = Array.isArray(employerState?.quotas) ? employerState.quotas : [];
+    const employExplicitlyEmpty = Boolean(
+        employResult.ok
+        && employStaffs
+        && employStaffs.length === 0
+        && employQuotas.length > 0
+        && employQuotas.every((q: any) => model.num(q?.count) === 0),
+    );
+    const reconciledEmployees = employResult.ok && employStaffs && employStaffs.length > 0
+        ? dedupeEmployees(employStaffs)
+        : employExplicitlyEmpty
+            ? []
+            : dedupeEmployees(mapped.employees || []);
     const selfEmployment = (employeeState?.active || []).map(model.mapEmployment).filter(Boolean)[0] || null;
     const candidates = candidateResult.ok ? (candidateResult.data?.candidates || []).map(model.mapCandidate) : [];
     const tasks = taskResult.ok ? model.mapTasks(taskResult.data) : [];
-    // GetStudyDispatches 是服务端权威的偷师主机列表：NPC 餐厅与已不在好友列表里的旧好友
-    // 都只出现在这里。补进好友视图后，页面与自动偷师队列才能按官方 host_type 访问它们。
+    // scene=3 独立好友列表已是主来源；这里仅对名单里缺失的 host_type > 0 NPC 餐厅做兜底补录，
+    // 避免已删/非好友的历史派驻记录（host_type=0）污染好友视图与自动偷师队列。
     const knownFriendGids = new Set<string>(friends.map((f: any) => String(f.gid)));
     for (const record of (studyResult.ok ? studyResult.data?.records || [] : [])) {
         const gid = model.str(record?.host_gid);
         if (!gid || knownFriendGids.has(gid)) continue;
         const hostType = model.num(record?.host_type);
+        if (hostType <= 0) continue;
         friends.push({
             gid,
-            name: hostType > 0 ? `NPC 餐厅 ${gid}` : `好友 ${gid}`,
+            name: `NPC 餐厅 ${gid}`,
             avatarUrl: '',
             level: 0,
             closeFriendLevel: 0,
+            restaurantLevel: 0,
+            cuisineId: 0,
+            restaurantName: '',
+            trashCount: 0,
+            canStudy: true,
+            canCleanTrash: false,
+            hostType,
             virtual: true,
-            ...(hostType > 0 ? { hostType } : {}),
         });
         knownFriendGids.add(gid);
     }
@@ -158,10 +205,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
     }
     const myEmpByGid = new Map<string, any>();
     if (view === 'friends') {
-        const employStaffs = Array.isArray(employerState?.staffs)
-            ? employerState.staffs.map(model.mapEmployee).filter(Boolean)
-            : [];
-        for (const emp of [...(mapped.employees || []), ...employStaffs]) {
+        for (const emp of reconciledEmployees) {
             if (emp?.expired) continue;
             const gid = String(emp?.person?.uid || '').trim();
             if (gid && gid !== '0') myEmpByGid.set(gid, emp);
@@ -222,6 +266,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
         ? (studyResult.data?.records || []).filter((d: any) => model.num(d.dispatch_id) > 0).map((d: any) => model.mapStudyDispatch(d, friends))
         : [];
     const limits = limitResult.ok ? model.mapFurnitureLimits(limitResult.data) : [];
+    const decorLevels = decorRewardsResult.ok ? model.mapDecorRewards(decorRewardsResult.data) : [];
     const hostLearners = learnersResult.ok ? model.mapHostLearners(learnersResult.data) : [];
 
     const state: any = {
@@ -240,11 +285,13 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
         lastOfflineSettlement,
         learners: mapped.learners,
         social: mapped.social,
-        employees: mapped.employees,
+        employees: reconciledEmployees,
         slots: mapped.slots,
         orders: mapped.orders,
         recipes,
+        recipesLoaded: needRecipes && recipeResult.ok,
         recipeError: recipeResult.ok ? '' : recipeResult.error,
+        employLoaded: needEmployOverview && employResult.ok,
         employ: {
             capacity: model.num(employerState?.max_staffs),
             slots: (employerState?.quotas || []).map((q: any) => ({
@@ -279,6 +326,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
         build: buildResult.ok ? model.mapBuildInventory(buildResult.data) : { owned: [], items: [], categories: ['全部', '基础设施', '摆件', '墙饰', '地毯'] },
         buildError: buildResult.ok ? '' : buildResult.error,
         furnitureLimits: limits,
+        decorLevels,
         hostLearners,
         hostTuition: learnersResult.ok ? model.mapHostTuition(learnersResult.data) : { earned: null, cap: null },
         hostLearnerError: learnersResult.ok ? '' : learnersResult.error,
@@ -334,6 +382,7 @@ async function getRestaurantBagLive(): Promise<any> {
             }
         } catch { /* 全量背包失败时退回餐厅仓库自身数量 */ }
         const mapped = model.mapBag(bagReply, 3, amounts);
+        observeRestaurantBag(String(process.env.FARM_ACCOUNT_ID || ''), mapped.allItems || []);
         for (const item of mapped.allItems || []) {
             if (amounts.has(item.itemId)) item.realCount = amounts.get(item.itemId);
         }
@@ -415,4 +464,17 @@ async function getRestaurantTasksLive(): Promise<any> {
     });
 }
 
-module.exports = { getState, readSnapshot, getRestaurantFriendsLive, getRestaurantCareerLive, getRestaurantBagLive, getRestaurantTasksLive, resetOfflineSettlementCache };
+let activitySummaryCache: { at: number; data: any } | null = null;
+
+/** 通知调度用的轻量餐厅活动读取：只取开业大吉/爆单计划的起止时间，缓存 5 分钟。 */
+async function getRestaurantActivitySummary(): Promise<any> {
+    if (activitySummaryCache && Date.now() - activitySummaryCache.at < 30 * 60 * 1000) return activitySummaryCache.data;
+    const data = await inScene(async () => {
+        const reply = await rpc('activityList', { game_scene_id: 3 });
+        return model.mapRestaurantActivities(reply);
+    });
+    activitySummaryCache = { at: Date.now(), data };
+    return data;
+}
+
+module.exports = { getState, readSnapshot, getRestaurantFriendsLive, getRestaurantCareerLive, getRestaurantBagLive, getRestaurantTasksLive, getRestaurantActivitySummary, resetOfflineSettlementCache };
