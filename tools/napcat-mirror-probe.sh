@@ -38,7 +38,7 @@ probe_repo_on_host() {
     local amd
     amd=$(node -e "try{const j=JSON.parse(require('fs').readFileSync('$tmp','utf8'));const m=(j.manifests||[]).find(m=>m.platform&&m.platform.architecture==='amd64'&&m.platform.os==='linux');console.log(m?m.digest:'')}catch{console.log('')}")
     [ -n "$amd" ] || { rm -f "$tmp"; return 1; }
-    local d="${amd#sha256:}"
+    local d="$amd"
     curl -sL --max-time 40 "${authArgs[@]}" -H "Accept: $ACCEPT_FULL" -o "$tmp" \
         "https://$host/v2/$repo/manifests/$d" || { rm -f "$tmp"; return 1; }
     node -e "try{const j=JSON.parse(require('fs').readFileSync('$tmp','utf8'));if(!j.config||!(j.layers||[]).length)process.exit(1)}catch{process.exit(1)}" || { rm -f "$tmp"; return 1; }

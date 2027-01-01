@@ -652,6 +652,7 @@ function Get-NapCatBaseCandidates($Config) {
     if ($env:NAPCAT_BASE_IMAGE) { $list += ([string]$env:NAPCAT_BASE_IMAGE).Trim() }
     if ($Config -and $Config.baseImage) { $list += ([string]$Config.baseImage).Trim() }
     $list += 'fanstudio2077/napcat-docker:latest'
+    $list += 'dockerproxy.net/fanstudio2077/napcat-docker:latest'
     $list += 'docker.1ms.run/fanstudio2077/napcat-docker:latest'
     $list += 'docker.1panel.live/fanstudio2077/napcat-docker:latest'
     $list += 'mlikiowa/napcat-docker:latest'
@@ -678,7 +679,21 @@ function Ensure-NapCatImage([string]$Image, $Config) {
         }
     }
     if (-not $pulledFrom) {
-        throw ("NapCat 底包拉取失败：官方 mlikiowa/napcat-docker 已于 2026-11 从 Docker Hub 下架，社区副本与加速源均未成功（部分加速器白名单会 403）。可设置环境变量 NAPCAT_BASE_IMAGE，或在 napcat-accounts.json 中加 'baseImage' 字段指向可用副本后重试；也可在 Docker Desktop 的 registry-mirrors 中加入 docker.1ms.run")
+        $bashCmd = Get-Command bash -ErrorAction SilentlyContinue
+        $pullScript = Join-Path $RepoRoot 'tools/napcat-oci-pull.sh'
+        if ($bashCmd -and (Test-Path -LiteralPath $pullScript)) {
+            Write-Info 'daemon 拉取失败，回退手动组装器（curl 断点续传 + docker load）...'
+            & $bashCmd.Source $pullScript $Image
+            if ($LASTEXITCODE -eq 0) { return }
+            Write-Warn '手动组装器未成功，将按底包缺失继续报错'
+        } else {
+            Write-Warn '未找到 bash，无法运行手动组装器 tools/napcat-oci-pull.sh'
+        }
+        $msgParts = @(
+            "NapCat 底包拉取失败：官方 mlikiowa/napcat-docker 已于 2026-11 从 Docker Hub 下架，社区副本与加速源均未成功。"
+            "可设置环境变量 NAPCAT_BASE_IMAGE，或在 napcat-accounts.json 中加 'baseImage' 字段指向可用副本后重试。"
+        )
+        throw ($msgParts -join "")
     }
     Write-Info ("底包就绪（{0}），构建最终镜像 {1} ..." -f $pulledFrom, $Image)
     [void](Invoke-Docker @('build', '--build-arg', ("NAPCAT_IMAGE={0}" -f $baseTag), '-f', 'napcat/Dockerfile', '-t', $Image, '.'))
@@ -844,7 +859,10 @@ function Invoke-NapCatAction([string]$SubAction) {
                 if ($state -and $state.state -eq 'running') {
                     $token = Get-NapCatToken $account
                     $status = Get-NapCatPluginStatus $account $token
-                    if ($status) { $readyText = "$($status.ready)"; $uinText = "$($status.uin)" } else { $readyText = 'unreachable' }
+                    if (-not $status) { $readyText = 'unreachable' }
+                    elseif ($status.ok -eq $true) { $readyText = "ready=$($status.ready)"; $uinText = "$($status.uin)" }
+                    elseif ($status.code -eq -1) { $readyText = '等待扫码' }
+                    else { $readyText = "code=$($status.code)" }
                 } else { $readyText = 'stopped' }
                 Write-Host ("{0}  id={1}  port={2}  state={3}  ready={4}  uin={5}" -f $container, $account.id, $account.port, $stateText, $readyText, $uinText)
             }

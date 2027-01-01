@@ -486,6 +486,13 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(keeperPs1, /NAPCAT_BASE_IMAGE/);
     assert.match(keeperPs1, /qqfarm-napcat-base/);
     const probe = fs.readFileSync(path.join(root, 'tools/napcat-mirror-probe.sh'), 'utf8');
+    assert.equal(fs.existsSync(path.join(root, 'tools/napcat-oci-pull.sh')), true);
+    assert.match(fs.readFileSync(path.join(root, 'tools/napcat-oci-pull.sh'), 'utf8'), /manifest\.json/);
+    assert.match(keeperPs1, /napcat-oci-pull\.sh/);
+    assert.match(keeperPs1, /dockerproxy\.net\/fanstudio2077/);
+    const entry = fs.readFileSync(path.join(root, 'napcat/docker-entrypoint.sh'), 'utf8');
+    assert.match(entry, /qq-miniapp-openauth/);
+    assert.match(entry, /plugins\.json/);
     assert.match(probe, /fanstudio2077\/napcat-docker/);
     assert.match(probe, /registry-1\.docker\.io/);
     const napcatExample2 = JSON.parse(fs.readFileSync(path.join(root, 'napcat-accounts.example.json'), 'utf8'));

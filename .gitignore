@@ -72,6 +72,7 @@ __pycache__/
 # NapCat 多号实例：真实账号清单与登录态数据不提交
 /napcat-accounts.json
 /napcat/data/
+/napcat/.oci-cache/
 
 # 本机守护进程与开机自启产物
 /keeper-watch.pid

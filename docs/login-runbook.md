@@ -79,7 +79,7 @@ notepad napcat-accounts.json  # 把 4 个 uin 改成真实 QQ 号
 ```
 
 脚本会依次：
-1. 拉取 NapCat 底包并构建镜像（首次较慢；官方 Hub 源已下架，自动按社区副本与加速源回退，详见 4.4 排障表）；
+1. 拉取 NapCat 底包并构建镜像（官方 Hub 源已下架；keeper 自动多源尝试，daemon 全部失败时自动回退 `tools/napcat-oci-pull.sh` 手动组装器——curl 分块断点续传 + docker load，实测可用）；
 2. 为每个账号启动一个容器 `qqfarm-napcat-<id>`，端口 `610x -> 6099`，登录态持久化在 `napcat/data/<id>/`（重启容器不用重扫）；
 3. 轮询每个号的插件状态；**未登录的号会在控制台打印 WebUI 地址和 token**：
    - 浏览器打开 `http://127.0.0.1:610x`，用打印的 token 登录 WebUI，用对应 QQ 扫码；
