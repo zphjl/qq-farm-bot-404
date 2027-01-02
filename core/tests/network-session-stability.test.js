@@ -311,6 +311,11 @@ test('真实调度器：超时出队持续退避，推送和迟到回包不放�
     for (let i = 3; i <= 35; i++) {
         const next = request('Read');
         await tick();
+        // 本地业务错峰：非 critical 请求连续发送会被 business_pace 定时延迟；
+        // 桩调度器不会自动触发定时任务，需推进单调钟越过 200ms 间隔并手动触发排空。
+        h.advance(200);
+        const paceKey = [...h.tasks.keys()].find(k => k.startsWith('business_pace'));
+        if (paceKey) h.tasks.get(paceKey)();
         frame(i);
         await next;
     }

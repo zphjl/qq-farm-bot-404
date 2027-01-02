@@ -1178,22 +1178,6 @@ const trustCheck = ref<any>(null)
 const showTrustCheck = ref(false)
 const trustOption = ref(1)
 const jobId = computed(() => state.value?.employ?.selfJob?.employmentId)
-const trustStatus = computed(() => {
-  const check = trustCheck.value
-  if (!check)
-    return ''
-  if (check.byTimeout)
-    return '已超时'
-  if (check.receiverOption)
-    return '对方已回应'
-  if (check.hasUnreadResult)
-    return '有新结果'
-  if (check.deadlineMs > 0 && check.deadlineMs <= nowMs.value)
-    return '已到截止时间'
-  if (!check.nextAction)
-    return '无待处理操作'
-  return '已发起，等待对方回应'
-})
 const canReviewTrustCheck = computed(() => trustCheck.value?.hasUnreadResult
   || (trustCheck.value?.deadlineMs > nowMs.value && !!trustCheck.value.nextAction
     && !trustCheck.value.byTimeout && !trustCheck.value.receiverOption))
