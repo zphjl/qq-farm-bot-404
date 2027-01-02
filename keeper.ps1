@@ -73,49 +73,44 @@ QQ Farm 服务管理（唯一入口：code-keeper + session-host + 主挂机 + N
 
 双击 keeper.bat 可打开交互菜单（不带参数即菜单，带参数则直通执行）。
 
-用法：
-  .\keeper.ps1 start all        启动全部（先 code-keeper，再 session-host，再主挂机）
-  .\keeper.ps1 start keeper     只启动 code-keeper
-  .\keeper.ps1 start host       只启动 session-host（保活 QQ/微信 Worker 进程）
-  .\keeper.ps1 start bot        只启动主挂机进程
-  .\keeper.ps1 stop all         停止全部（先主挂机，再 session-host，再 code-keeper）
+【服务 · 一键启停】
+  .\keeper.ps1 start all        启动全部（code-keeper -> session-host -> 主挂机 -> NapCat 容器）
+  .\keeper.ps1 start keeper     只启动 code-keeper（:6001）
+  .\keeper.ps1 start host       只启动 session-host（:6002，保活 Worker）
+  .\keeper.ps1 start bot        只启动主挂机进程（:6000 面板）
+  .\keeper.ps1 stop all         停止全部（含 NapCat 容器，登录态保留）
   .\keeper.ps1 restart [all|keeper|host|bot]
+【状态与日志】
   .\keeper.ps1 status           查看运行状态与最近日志位置
   .\keeper.ps1 logs [all|keeper|host|bot] [-Tail 40]
-  .\keeper.ps1 build            强制重建 core 与 web 产物（更新代码后先 build 再 restart）
-  .\keeper.ps1 napcat start     按 napcat-accounts.json 批量启动 NapCat 容器（多 QQ）
-  .\keeper.ps1 napcat bind      等待各 QQ 扫码就绪并自动执行 bind-qq
-  .\keeper.ps1 napcat all       start + bind 一键完成
-  .\keeper.ps1 napcat status    查看 NapCat 容器与插件状态
-  .\keeper.ps1 napcat stop      停止全部 NapCat 容器（登录态保留在 napcat/data/）
-  .\keeper.ps1 napcat restart   重启全部 NapCat 容器
-  .\keeper.ps1 napcat logs      查看各 NapCat 容器最近日志
-  .\keeper.ps1 napcat init      从模板生成 napcat-accounts.json（首次使用先执行）
-  .\keeper.ps1 watch start      启动守护：三服务异常退出自动拉起（start all 会自动开启）
-  .\keeper.ps1 watch stop       停止守护（stop/restart 服务时会自动先停守护）
-  .\keeper.ps1 watch status     查看守护与各服务状态
+【构建更新】
+  .\keeper.ps1 build            强制重建 core 与 web（更新代码后：先 build 再 restart）
+【NapCat 多号（QQ 扫码一次，长期自动挂机）】
+  .\keeper.ps1 napcat init      生成 napcat-accounts.json 模板（首次必做）
+  .\keeper.ps1 napcat all       一键：启动容器 + 等待扫码 + 自动绑定 keeper
+  .\keeper.ps1 napcat start     只启动 NapCat 容器
+  .\keeper.ps1 napcat bind      等待各 QQ 扫码就绪并自动 bind-qq
+  .\keeper.ps1 napcat status    容器与插件状态（含 WebUI 地址提示）
+  .\keeper.ps1 napcat stop      停止容器（登录态保留在 napcat/data/）
+  .\keeper.ps1 napcat restart   重启容器
+  .\keeper.ps1 napcat logs      容器最近日志
+【守护与开机自启】
+  .\keeper.ps1 watch start      启动守护：三服务异常自动拉起（start all 自动开启）
+  .\keeper.ps1 watch stop       停止守护（stop/restart 会自动先停守护）
+  .\keeper.ps1 watch status     守护与三服务状态
   .\keeper.ps1 boot             start all + 守护（供开机自启调用）
   .\keeper.ps1 autostart install|uninstall|status   开机登录自启（Windows 计划任务）
-  .\keeper.ps1 menu             交互菜单
 
-环境变量（启动前可覆盖）：
-  ADMIN_PORT                  主服务端口，默认 6000
-  CODE_KEEPER_PORT            code-keeper 端口，默认 6001
-  CODE_KEEPER_HOST            code-keeper 监听地址，默认 127.0.0.1
-  CODE_KEEPER_TOKEN           keeper 管理令牌（自动同步给主进程 FARM_CODE_KEEPER_TOKEN）
-  SESSION_HOST_PORT           session-host 端口，默认 6002
-  SESSION_HOST_HOST           session-host 监听地址，默认 127.0.0.1
-  SESSION_HOST_TOKEN          session-host 管理令牌（自动同步给主进程 FARM_SESSION_HOST_TOKEN）
-  FARM_DATA_DIR               主进程与 session-host worker 数据目录，默认 core/data
-  CODE_KEEPER_DATA_DIR        keeper 数据目录，默认 core/data/code-keeper
-  FARM_CODE_KEEPER_URL        已显式设置时优先使用，否则主进程自动使用本机 keeper 地址
-  FARM_SESSION_HOST_URL       已显式设置时优先使用，否则主进程自动使用本机 session-host 地址
+环境变量：ADMIN_PORT=6000  CODE_KEEPER_PORT=6001  SESSION_HOST_PORT=6002  CODE_KEEPER_HOST  CODE_KEEPER_TOKEN  SESSION_HOST_HOST  SESSION_HOST_TOKEN  FARM_DATA_DIR  CODE_KEEPER_DATA_DIR  FARM_CODE_KEEPER_URL  FARM_SESSION_HOST_URL  WATCH_INTERVAL_SEC  NAPCAT_BASE_IMAGE
 
 说明：
-  - 面板入口统一是 http://127.0.0.1:6000；6001/6002 仅本机内部使用，NapCat WebUI 见 napcat-accounts.json 各端口。
+  - 面板入口统一 http://127.0.0.1:6000；6001/6002 仅本机；NapCat WebUI 端口见 napcat-accounts.json（默认 6101 起）。
+  - NapCat 容器随 start all / stop all 一键启停；单独重启某个服务不影响 NapCat 容器。
   - 完整登录/更新/排障手册见 docs/login-runbook.md。
 '@
 }
+
+#region ===== 通用工具（pnpm / docker / 进程） =====
 
 function Get-NodeExe {
     $node = Get-Command node -ErrorAction SilentlyContinue
@@ -139,6 +134,8 @@ function Invoke-Pnpm {
     }
     throw '未找到 pnpm 或 corepack，无法自动构建'
 }
+
+#region ===== 构建产物（core / web / 镜像） =====
 
 function Ensure-CoreArtifacts {
     $needCore = (-not (Test-Path (Join-Path $RepoRoot 'core/client.js'))) -or
@@ -175,6 +172,8 @@ function Invoke-ForcedBuild {
     if ($code -ne 0) { throw 'web 构建失败，请检查前端构建错误' }
     Write-Ok 'core 与 web 产物已重建'
 }
+
+#region ===== 托管服务：keeper / session-host / 主挂机 =====
 
 function Get-ManagedSpec([string]$Name) {
     if ($Name -eq 'keeper') {
@@ -535,34 +534,38 @@ function Show-ManagerLogs([string]$WhichName, [int]$Lines) {
     if ($WhichName -eq 'all' -or $WhichName -eq 'bot') { Show-ServiceLogs 'bot' $Lines }
 }
 
+#region ===== 交互菜单 =====
+
 function Show-Menu {
     while ($true) {
         Write-Host ''
-        Write-Host '============================================'
-        Write-Host '  QQ Farm 服务管理（keeper + session-host + 主挂机）'
-        Write-Host '  首次挂 QQ：先选 19 生成账号清单并填 QQ 号，再选 13'
-        Write-Host '============================================'
-        Write-Host '  1. 启动全部（keeper -> session-host -> 主挂机）'
-        Write-Host '  2. 停止全部（主挂机 -> session-host -> keeper）'
-        Write-Host '  3. 只启动 code-keeper'
-        Write-Host '  4. 只停止 code-keeper'
-        Write-Host '  5. 只启动 session-host（保活 Worker 进程）'
-        Write-Host '  6. 只停止 session-host'
-        Write-Host '  7. 只启动主挂机进程'
-        Write-Host '  8. 只停止主挂机进程'
-        Write-Host '  9. 查看运行状态'
-        Write-Host ' 10. 重启全部'
-        Write-Host ' 11. 查看最近日志'
-        Write-Host ' 12. 强制重建产物（build）'
-        Write-Host ' 13. NapCat 多号一键（启动+绑定）'
-        Write-Host ' 14. 开启守护（异常自动拉起）'
-        Write-Host ' 15. 停止守护'
-        Write-Host ' 16. 安装开机自启'
-        Write-Host ' 17. 卸载开机自启'
-        Write-Host ' 18. 查看 NapCat 多号状态'
-        Write-Host ' 19. 生成 NapCat 账号清单模板'
+        Write-Host '=================================================='
+        Write-Host '   QQ Farm 服务管理（面板 http://127.0.0.1:6000）'
+        Write-Host '   首次挂 QQ：先选 20 生成账号清单并填 QQ 号，再选 13'
+        Write-Host '=================================================='
+        Write-Host '【服务 · 一键启停】'
+        Write-Host '  1. 启动全部（keeper -> session-host -> 主挂机 -> NapCat 容器）'
+        Write-Host '  2. 停止全部（主挂机 -> session-host -> keeper -> NapCat 容器）'
+        Write-Host '  3. 重启全部'
+        Write-Host '  4. 启动 code-keeper        5. 停止 code-keeper'
+        Write-Host '  6. 启动 session-host       7. 停止 session-host'
+        Write-Host '  8. 启动主挂机              9. 停止主挂机'
+        Write-Host '【状态与日志】'
+        Write-Host ' 10. 查看运行状态           11. 查看最近日志'
+        Write-Host '【构建更新】'
+        Write-Host ' 12. 强制重建产物（更新代码后：先 12 再 3）'
+        Write-Host '【NapCat 多号（QQ 扫码一次，长期自动挂机）】'
+        Write-Host ' 13. NapCat 一键（启动容器 + 扫码绑定）'
+        Write-Host ' 14. 启动 NapCat 容器       15. 等待扫码并绑定 keeper'
+        Write-Host ' 16. NapCat 状态            17. 停止 NapCat 容器（登录态保留）'
+        Write-Host ' 18. 重启 NapCat 容器       19. NapCat 容器日志'
+        Write-Host ' 20. 生成 NapCat 账号清单模板（首次必做）'
+        Write-Host '【守护与开机自启】'
+        Write-Host ' 21. 开启守护（服务异常自动拉起）'
+        Write-Host ' 22. 停止守护               23. 守护状态'
+        Write-Host ' 24. 安装开机自启（推荐）   25. 卸载开机自启'
         Write-Host '  0. 退出'
-        Write-Host '============================================'
+        Write-Host '=================================================='
         $choice = Read-Host '请输入序号后按回车'
         if ($null -eq $choice) { return 0 }
         $choice = $choice.Trim()
@@ -571,23 +574,29 @@ function Show-Menu {
             switch ($choice) {
                 '1' { [void](Start-Target 'all') }
                 '2' { [void](Stop-Target 'all') }
-                '3' { [void](Start-Target 'keeper') }
-                '4' { [void](Stop-Target 'keeper') }
-                '5' { [void](Start-Target 'host') }
-                '6' { [void](Stop-Target 'host') }
-                '7' { [void](Start-Target 'bot') }
-                '8' { [void](Stop-Target 'bot') }
-                '9' { Show-Status }
-                '10' { [void](Stop-Target 'all'); Start-Sleep -Milliseconds 500; [void](Start-Target 'all') }
+                '3' { [void](Stop-Target 'all'); Start-Sleep -Milliseconds 500; [void](Start-Target 'all') }
+                '4' { [void](Start-Target 'keeper') }
+                '5' { [void](Stop-Target 'keeper') }
+                '6' { [void](Start-Target 'host') }
+                '7' { [void](Stop-Target 'host') }
+                '8' { [void](Start-Target 'bot') }
+                '9' { [void](Stop-Target 'bot') }
+                '10' { Show-Status }
                 '11' { Show-ManagerLogs 'all' $Tail }
                 '12' { Invoke-ForcedBuild }
                 '13' { Invoke-NapCatAction 'all' }
-                '14' { Invoke-WatchAction 'start' }
-                '15' { Invoke-WatchAction 'stop' }
-                '16' { Invoke-AutostartAction 'install' }
-                '17' { Invoke-AutostartAction 'uninstall' }
-                '18' { Invoke-NapCatAction 'status' }
-                '19' { Invoke-NapCatAction 'init' }
+                '14' { Invoke-NapCatAction 'start' }
+                '15' { Invoke-NapCatAction 'bind' }
+                '16' { Invoke-NapCatAction 'status' }
+                '17' { Invoke-NapCatAction 'stop' }
+                '18' { Invoke-NapCatAction 'restart' }
+                '19' { Invoke-NapCatAction 'logs' }
+                '20' { Invoke-NapCatAction 'init' }
+                '21' { Invoke-WatchAction 'start' }
+                '22' { Invoke-WatchAction 'stop' }
+                '23' { Invoke-WatchAction 'status' }
+                '24' { Invoke-AutostartAction 'install' }
+                '25' { Invoke-AutostartAction 'uninstall' }
                 default { Write-Warn '无效序号，请重新输入' }
             }
         } catch {
@@ -597,6 +606,10 @@ function Show-Menu {
         [void](Read-Host '按回车返回菜单')
     }
 }
+
+#region ===== 一键启停编排 =====
+
+#region ===== NapCat 多号管理（QQ 扫码一次，长期挂机） =====
 
 # ===== NapCat 多号一键管理 =====
 # 账号清单：仓库根目录 napcat-accounts.json（模板见 napcat-accounts.example.json）：
@@ -811,6 +824,8 @@ function Invoke-NapCatBind($Account, [string]$Token) {
     if ($LASTEXITCODE -ne 0) { throw ("bind-qq 失败：{0}" -f $Account.id) }
 }
 
+#region ===== NapCat 子命令分发 =====
+
 function Invoke-NapCatAction([string]$SubAction) {
     if ($SubAction -eq 'init') {
         if (Test-Path -LiteralPath $NapCatAccountsFile) {
@@ -860,7 +875,7 @@ function Invoke-NapCatAction([string]$SubAction) {
                     $token = Get-NapCatToken $account
                     $status = Get-NapCatPluginStatus $account $token
                     if (-not $status) { $readyText = 'unreachable' }
-                    elseif ($status.ok -eq $true) { $readyText = "ready=$($status.ready)"; $uinText = "$($status.uin)" }
+                    elseif ($status.ok -eq $true) { $readyText = "$($status.ready)"; $uinText = "$($status.uin)" }
                     elseif ($status.code -eq -1) { $readyText = '等待扫码' }
                     else { $readyText = "code=$($status.code)" }
                 } else { $readyText = 'stopped' }
@@ -892,6 +907,8 @@ function Invoke-NapCatAction([string]$SubAction) {
         }
     }
 }
+
+#region ===== 守护与开机自启 =====
 
 # ===== 守护进程：保持 keeper / session-host / 主挂机 常驻 =====
 # watch start 后以后台隐藏进程运行 watchloop：周期检查三服务健康，连续 2 次异常自动拉起，失败按退避重试。
@@ -1065,6 +1082,7 @@ function Invoke-AutostartAction([string]$SubAction) {
         default { Show-Usage; exit 2 }
     }
 }
+
 function Start-Target([string]$WhichName) {
     if ($WhichName -eq 'keeper') { return (Start-KeeperService) }
     if ($WhichName -eq 'host') { return (Start-HostService) }
@@ -1080,6 +1098,15 @@ function Start-Target([string]$WhichName) {
         return $false
     }
     Ensure-WatchRunning
+
+    # NapCat 多号容器一并拉起（未配置清单或 Docker 未运行时仅警告，不阻断核心服务）
+    if (Test-Path -LiteralPath (Join-Path $RepoRoot 'napcat-accounts.json')) {
+        try {
+            Invoke-NapCatAction 'start'
+        } catch {
+            Write-Warn ('NapCat 容器启动失败（不影响三服务）：' + $_.Exception.Message)
+        }
+    }
     return $true
 }
 
@@ -1091,6 +1118,15 @@ function Stop-Target([string]$WhichName) {
     $okBot = Stop-ManagedService 'bot'
     $okHost = Stop-ManagedService 'host'
     $okKeeper = Stop-ManagedService 'keeper'
+
+    # stop all 时 NapCat 容器一并停止（登录态保留在 napcat/data/，下次 start all 自动恢复）
+    if (Test-Path -LiteralPath (Join-Path $RepoRoot 'napcat-accounts.json')) {
+        try {
+            Invoke-NapCatAction 'stop'
+        } catch {
+            Write-Warn ('NapCat 容器停止失败：' + $_.Exception.Message)
+        }
+    }
     return ($okBot -and $okHost -and $okKeeper)
 }
 
