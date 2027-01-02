@@ -93,6 +93,7 @@ function helpText(): string {
         '  node core/dist/code-keeper/index.js bind-wx --id <账号id> [--name <名称>] [--channel appstore2]',
         '  node core/dist/code-keeper/index.js import-wx --id <账号id> [--source-id <core账号id>] [--core-data core/data] [--name <名称>]',
         '  node core/dist/code-keeper/index.js bind-qq --id <账号id> --uin <QQ号> --endpoint <插件地址> [--token <插件令牌>] [--signature <签名>] [--name <名称>] [--skip-check]',
+        '  node core/dist/code-keeper/index.js code --id <账号id> [--name <名称>] [--platform qq|wx] [--uin <QQ号>]   打印一个新的一次性登录 Code（供面板手动填码用）',
         '  node core/dist/code-keeper/index.js list [--data-dir <目录>]',
         '  node core/dist/code-keeper/index.js remove --id <账号id>',
         '',
@@ -227,6 +228,24 @@ async function commandBindQq(flags: Record<string, any>): Promise<void> {
     log(`提示：/code 会调用 ${endpoint}${qq.path} 重签 Code；NapCat 需保持登录这个 QQ 号（开通 qq-miniapp-openauth 插件），切换登录其它 QQ 会被 uin 校验拒绝。`);
 }
 
+async function commandCode(flags: Record<string, any>): Promise<void> {
+    const { dataStore, wxStore } = createStores(flags);
+    const service = createKeeperService({ dataStore, wxStore });
+    const account = service.resolveAccount(flags) || service.resolveAccount({
+        id: String(flags.id || '').trim(),
+        name: String(flags.name || '').trim(),
+        platform: String(flags.platform || '').trim(),
+        uin: String(flags.uin || '').trim(),
+    });
+    if (!account) throw new Error('code-keeper 未绑定该账号；可用 list 查看已绑定账号');
+    const result = await service.issueCode({ accountId: account.id });
+    if (!account.platform) {
+        dataStore.update(account.id, { platform: result.platform });
+    }
+    log(`账号 ${account.name}（${account.id}，${result.platform}）新 Code：`);
+    log(String(result.code));
+}
+
 function commandList(flags: Record<string, any>): void {
     const { dataStore, wxStore } = createStores(flags);
     const service = createKeeperService({ dataStore, wxStore });
@@ -320,6 +339,7 @@ async function main(): Promise<void> {
         case 'bind-wx': return commandBindWx(flags);
         case 'import-wx': return commandImportWx(flags);
         case 'bind-qq': return commandBindQq(flags);
+        case 'code': return commandCode(flags);
         case 'list': return commandList(flags);
         case 'remove': return commandRemove(flags);
         default:

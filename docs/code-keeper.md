@@ -1,5 +1,7 @@
 # Code Keeper：独立微信 / QQ 登录 Code 保活服务
 
+> ⚠️ **路线变更（2027-01）**：QQ 侧的 NapCat 容器取码路线已随 NapCat 官方停止维护而下线（详见 `docs/login-runbook.md` 第 4 章），QQ 多号改走「官方 Windows QQ + QQFarmCodeHelper」。本文保留微信长凭据路线的完整说明，QQ 相关章节仅作历史参考。
+
 `code-keeper` 是一个与 core 主服务分离的独立 Node 进程，只做两件事：
 
 - **微信**：持有扫码得到的长凭据（`loginBuffer` + `refreshToken`），到期前只滚动令牌，按需签发新的一次性游戏 Code；

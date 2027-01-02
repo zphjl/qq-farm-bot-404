@@ -421,7 +421,6 @@ test('code-keeper 相关文件与脚本契约存在', () => {
         'docs/README.md',
         'README.md',
         'keeper.ps1',
-        'napcat-accounts.example.json',
         'docs/login-runbook.md',
     ];
     for (const file of files) assert.equal(fs.existsSync(path.join(root, file)), true, `缺少 ${file}`);
@@ -445,7 +444,6 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.ok(rootPackage.scripts['code-keeper']);
     const doc = fs.readFileSync(path.join(root, 'docs/code-keeper.md'), 'utf8');
     assert.match(doc, /FARM_CODE_KEEPER_URL/);
-    assert.match(doc, /qq-miniapp-openauth/);
     assert.match(fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8'), /code-keeper\.md/);
     assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /docs\/code-keeper\.md/);
     const keeperPs1 = fs.readFileSync(path.join(root, 'keeper.ps1'), 'utf8');
@@ -455,8 +453,6 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(keeperPs1, /api\/game-version/);
     assert.match(keeperPs1, /function Show-Menu/);
     assert.match(keeperPs1, /function Invoke-ForcedBuild/);
-    assert.match(keeperPs1, /function Invoke-NapCatAction/);
-    assert.match(keeperPs1, /napcat-accounts\.json/);
     // 统一端口：面板 6060 / code-keeper 6001 / session-host 6002
     assert.match(keeperPs1, /\$KeeperPort = 6001/);
     assert.match(keeperPs1, /\$HostPort = 6002/);
@@ -468,11 +464,8 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     const compose = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
     assert.match(compose, /PORT:-6060/);
     assert.match(compose, /ADMIN_PORT=6060/);
-    const napcatExample = JSON.parse(fs.readFileSync(path.join(root, 'napcat-accounts.example.json'), 'utf8'));
-    assert.ok(Array.isArray(napcatExample.accounts) && napcatExample.accounts.length >= 1);
     assert.match(doc, /keeper\.ps1 start all/);
     const runbook = fs.readFileSync(path.join(root, 'docs/login-runbook.md'), 'utf8');
-    assert.match(runbook, /napcat-accounts\.json/);
     assert.match(runbook, /bind-wx/);
     assert.match(runbook, /6060/);
     assert.match(fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8'), /login-runbook\.md/);
@@ -481,22 +474,6 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(keeperPs1, /'watchloop'/);
     assert.match(keeperPs1, /QQFarmKeeperAutostart/);
     assert.match(keeperPs1, /function Invoke-AutostartAction/);
-    assert.match(keeperPs1, /\$SubAction -eq 'init'/);
-    assert.match(keeperPs1, /fanstudio2077\/napcat-docker/);
-    assert.match(keeperPs1, /NAPCAT_BASE_IMAGE/);
-    assert.match(keeperPs1, /qqfarm-napcat-base/);
-    const probe = fs.readFileSync(path.join(root, 'tools/napcat-mirror-probe.sh'), 'utf8');
-    assert.equal(fs.existsSync(path.join(root, 'tools/napcat-oci-pull.sh')), true);
-    assert.match(fs.readFileSync(path.join(root, 'tools/napcat-oci-pull.sh'), 'utf8'), /manifest\.json/);
-    assert.match(keeperPs1, /napcat-oci-pull\.sh/);
-    assert.match(keeperPs1, /dockerproxy\.net\/fanstudio2077/);
-    const entry = fs.readFileSync(path.join(root, 'napcat/docker-entrypoint.sh'), 'utf8');
-    assert.match(entry, /qq-miniapp-openauth/);
-    assert.match(entry, /plugins\.json/);
-    assert.match(probe, /fanstudio2077\/napcat-docker/);
-    assert.match(probe, /registry-1\.docker\.io/);
-    const napcatExample2 = JSON.parse(fs.readFileSync(path.join(root, 'napcat-accounts.example.json'), 'utf8'));
-    assert.equal(napcatExample2.baseImage, 'fanstudio2077/napcat-docker:latest');
     assert.match(runbook, /keeper\.ps1 watch start/);
     assert.match(runbook, /autostart install/);
     const cleanScript = fs.readFileSync(path.join(root, 'clean.sh'), 'utf8');
