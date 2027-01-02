@@ -457,24 +457,24 @@ test('code-keeper 相关文件与脚本契约存在', () => {
     assert.match(keeperPs1, /function Invoke-ForcedBuild/);
     assert.match(keeperPs1, /function Invoke-NapCatAction/);
     assert.match(keeperPs1, /napcat-accounts\.json/);
-    // 统一端口：面板 6000 / code-keeper 6001 / session-host 6002
+    // 统一端口：面板 6060 / code-keeper 6001 / session-host 6002
     assert.match(keeperPs1, /\$KeeperPort = 6001/);
     assert.match(keeperPs1, /\$HostPort = 6002/);
-    assert.match(keeperPs1, /\$BotPort = 6000/);
-    assert.match(fs.readFileSync(path.join(root, 'core/src/controllers/admin/index.ts'), 'utf8'), /adminPort \|\| 6000/);
+    assert.match(keeperPs1, /\$BotPort = 6060/);
+    assert.match(fs.readFileSync(path.join(root, 'core/src/controllers/admin/index.ts'), 'utf8'), /adminPort \|\| 6060/);
     assert.match(fs.readFileSync(path.join(root, 'core/src/code-keeper/index.ts'), 'utf8'), /DEFAULT_PORT = 6001/);
     assert.match(fs.readFileSync(path.join(root, 'core/src/session-host/index.ts'), 'utf8'), /DEFAULT_PORT = 6002/);
-    assert.match(fs.readFileSync(path.join(root, 'web/vite.config.ts'), 'utf8'), /localhost:6000/);
+    assert.match(fs.readFileSync(path.join(root, 'web/vite.config.ts'), 'utf8'), /localhost:6060/);
     const compose = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
-    assert.match(compose, /PORT:-6000/);
-    assert.match(compose, /ADMIN_PORT=6000/);
+    assert.match(compose, /PORT:-6060/);
+    assert.match(compose, /ADMIN_PORT=6060/);
     const napcatExample = JSON.parse(fs.readFileSync(path.join(root, 'napcat-accounts.example.json'), 'utf8'));
     assert.ok(Array.isArray(napcatExample.accounts) && napcatExample.accounts.length >= 1);
     assert.match(doc, /keeper\.ps1 start all/);
     const runbook = fs.readFileSync(path.join(root, 'docs/login-runbook.md'), 'utf8');
     assert.match(runbook, /napcat-accounts\.json/);
     assert.match(runbook, /bind-wx/);
-    assert.match(runbook, /6000/);
+    assert.match(runbook, /6060/);
     assert.match(fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8'), /login-runbook\.md/);
     assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /docs\/login-runbook\.md/);
     assert.match(keeperPs1, /function Invoke-WatchLoop/);

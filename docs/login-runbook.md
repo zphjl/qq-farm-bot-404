@@ -7,7 +7,7 @@
 
 ```
 微信扫码(1次) ─┐
-              ├─> code-keeper :6001 ──POST /code──> core 主进程 :6000 <──> Web 面板 :6000
+              ├─> code-keeper :6001 ──POST /code──> core 主进程 :6060 <──> Web 面板 :6060
 NapCat QQ(1次)─┘   （存长凭据/重签Code）                    │
                                               start(code)
                                                            v
@@ -26,7 +26,7 @@ NapCat QQ(1次)─┘   （存长凭据/重签Code）                    │
 
 | 服务 | 默认端口 | 说明 |
 | --- | --- | --- |
-| 主服务 / Web 面板 | `6000` | 唯一需要对用户暴露的端口（`ADMIN_PORT` 可覆盖） |
+| 主服务 / Web 面板 | `6060` | 唯一需要对用户暴露的端口（`ADMIN_PORT` 可覆盖） |
 | code-keeper | `6001` | 仅本机（`CODE_KEEPER_PORT` 可覆盖） |
 | session-host | `6002` | 仅本机（`SESSION_HOST_PORT` 可覆盖） |
 | NapCat WebUI | `6101` 起 | 每个 QQ 号一个端口，在 `napcat-accounts.json` 里配置（容器内固定 6099） |
@@ -40,7 +40,7 @@ NapCat QQ(1次)─┘   （存长凭据/重签Code）                    │
    .\keeper.ps1 build        # 首次或更新代码后构建 core + web
    .\keeper.ps1 start all    # keeper -> session-host -> 主挂机
    ```
-4. 打开面板 `http://127.0.0.1:6000`，默认 `admin` / `admin`，立即改密码。
+4. 打开面板 `http://127.0.0.1:6060`，默认 `admin` / `admin`，立即改密码。
 5. 按下面的章节绑定 QQ / 微信账号。
 
 启动顺序永远是 **keeper → host → bot**；`keeper.ps1 start all` 已按此顺序并做健康检查。
@@ -164,7 +164,7 @@ pnpm code-keeper bind-wx --id <账号id> --name <备注> --channel appstore2
 | 现象 | 看哪里 / 处理 |
 | --- | --- |
 | 账号起不来 | 账号日志搜 `keeper_code_fetch` / `keeper_auto_relogin_failed` / `keeper_auto_relogin_blocked`，按日志里的原因处理 |
-| 面板打不开 | `keeper.ps1 status`；端口 6000 被占用会有明确提示（`ADMIN_PORT` 可改） |
+| 面板打不开 | `keeper.ps1 status`；端口 6060 被占用会有明确提示（`ADMIN_PORT` 可改） |
 | 微信报 `-107` | `node tools/wx-import-identity.cjs` 导入设备身份 |
 | 全部号同时掉线 | 先 `keeper.ps1 status` 看三个服务健康；再 `napcat status` 看 QQ 容器 |
 | 疑似跑旧代码 | 确认 `keeper.ps1 build` 的执行时间晚于代码更新，然后 `restart host` |

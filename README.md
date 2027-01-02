@@ -121,8 +121,8 @@ pnpm dev
 
 `pnpm dev` 会先构建前端，再启动后端服务。启动后访问：
 
-- 本机：`http://localhost:6000`
-- 局域网：`http://<服务器 IP>:6000`
+- 本机：`http://localhost:6060`
+- 局域网：`http://<服务器 IP>:6060`
 
 如需分别启动开发服务：
 
@@ -156,7 +156,7 @@ Windows / Linux(pwsh) 统一使用根目录 `keeper.ps1` 管理全部服务（**
 .\keeper.ps1 menu           # 交互菜单
 ```
 
-端口约定：面板/主服务 `6000`，code-keeper `6001`，session-host `6002`（均默认，仅本机访问；NapCat WebUI 端口见 `napcat-accounts.json`，默认从 6101 起）。
+端口约定：面板/主服务 `6060`，code-keeper `6001`，session-host `6002`（均默认，仅本机访问；NapCat WebUI 端口见 `napcat-accounts.json`，默认从 6101 起）。
 
 详见 [docs/login-runbook.md](docs/login-runbook.md)、[docs/code-keeper.md](docs/code-keeper.md) 与 [docs/session-host.md](docs/session-host.md)。
 ### Linux / macOS 源码运行
@@ -189,7 +189,7 @@ docker compose config
 docker compose down
 ```
 
-默认访问 `http://<服务器 IP>:6000`。修改根目录 `.env` 中的 `PORT` 后，可调整宿主机映射端口：
+默认访问 `http://<服务器 IP>:6060`。修改根目录 `.env` 中的 `PORT` 后，可调整宿主机映射端口：
 
 ```dotenv
 PORT=3008

@@ -109,7 +109,7 @@ pnpm dev:core
 6. 运行中 Code 失效/登录被拒（`login_rejected`、`ws_400`）、被踢下线（`kickout`）或心跳超时断线时，主进程会立即（默认 1.2 秒后）向 keeper `POST /code` 取新 Code 并自动重新启动该账号 Worker，QQ 与微信账号都适用；同一账号同一时间只会有一次取码在途。未绑定或需要重新扫码（`NEEDS_RESCAN`）、QQ 号不一致等终止错误会停止重试并写入账号日志；临时错误按 3 秒起、最长 60 秒退避重试，连续 8 次失败后停止。手动停止/删除账号或退出主进程会取消未执行的自动重登；
 7. 自动重登节奏可用环境变量调整：`FARM_KEEPER_RELOGIN_DELAY_MS`（首次延迟，默认 1200）、`FARM_KEEPER_RELOGIN_RETRY_MS`（失败退避基数，默认 3000）。
 
-开发前端只需 `pnpm -C web dev`（Vite HMR，代理到 6000），本来就不会重启 core；后端改代码后重启 core 时由 keeper 重新签发 Code。
+开发前端只需 `pnpm -C web dev`（Vite HMR，代理到 6060），本来就不会重启 core；后端改代码后重启 core 时由 keeper 重新签发 Code。
 
 > 设置 `FARM_CODE_KEEPER_URL` 后，core 会停用本地微信后台续期与被踢自动连回，避免 core 与 keeper 同时滚动同一份 refresh token；此时微信凭据的续期和重新取 Code 完全由 keeper 负责。Code 失效/被踢/登录被拒/心跳超时后，主进程会自动向 keeper 取新 Code 重新登录（无需手动点击启动或重新扫码）；只有微信授权被吊销（需要重新 `bind-wx`）或 NapCat 掉线需要重新登录 QQ 时才需要人工处理。去掉该环境变量即恢复 core 本地模式。
 
@@ -132,7 +132,7 @@ pnpm dev:core
 .\keeper.ps1 menu            # 交互菜单
 ```
 
-默认端口：面板 `6000`、code-keeper `6001`、session-host `6002`（仅本机）；NapCat 各号端口在 `napcat-accounts.json` 中配置（默认 6101 起）。
+默认端口：面板 `6060`、code-keeper `6001`、session-host `6002`（仅本机）；NapCat 各号端口在 `napcat-accounts.json` 中配置（默认 6101 起）。
 
 脚本行为：
 

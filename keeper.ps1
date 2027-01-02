@@ -41,9 +41,9 @@ if ($env:SESSION_HOST_HOST) { $HostBind = [string]$env:SESSION_HOST_HOST }
 $HostProbeHost = $HostBind
 if ($HostProbeHost -eq '0.0.0.0' -or $HostProbeHost -eq '::') { $HostProbeHost = '127.0.0.1' }
 
-$BotPort = 6000
+$BotPort = 6060
 if ($env:ADMIN_PORT) {
-    try { $BotPort = [int]$env:ADMIN_PORT } catch { $BotPort = 6000 }
+    try { $BotPort = [int]$env:ADMIN_PORT } catch { $BotPort = 6060 }
 }
 
 $KeeperPidFile = Join-Path $RepoRoot 'keeper.pid'
@@ -77,7 +77,7 @@ QQ Farm 服务管理（唯一入口：code-keeper + session-host + 主挂机 + N
   .\keeper.ps1 start all        启动全部（code-keeper -> session-host -> 主挂机 -> NapCat 容器）
   .\keeper.ps1 start keeper     只启动 code-keeper（:6001）
   .\keeper.ps1 start host       只启动 session-host（:6002，保活 Worker）
-  .\keeper.ps1 start bot        只启动主挂机进程（:6000 面板）
+  .\keeper.ps1 start bot        只启动主挂机进程（:6060 面板）
   .\keeper.ps1 stop all         停止全部（含 NapCat 容器，登录态保留）
   .\keeper.ps1 restart [all|keeper|host|bot]
 【状态与日志】
@@ -101,10 +101,10 @@ QQ Farm 服务管理（唯一入口：code-keeper + session-host + 主挂机 + N
   .\keeper.ps1 boot             start all + 守护（供开机自启调用）
   .\keeper.ps1 autostart install|uninstall|status   开机登录自启（Windows 计划任务）
 
-环境变量：ADMIN_PORT=6000  CODE_KEEPER_PORT=6001  SESSION_HOST_PORT=6002  CODE_KEEPER_HOST  CODE_KEEPER_TOKEN  SESSION_HOST_HOST  SESSION_HOST_TOKEN  FARM_DATA_DIR  CODE_KEEPER_DATA_DIR  FARM_CODE_KEEPER_URL  FARM_SESSION_HOST_URL  WATCH_INTERVAL_SEC  NAPCAT_BASE_IMAGE
+环境变量：ADMIN_PORT=6060  CODE_KEEPER_PORT=6001  SESSION_HOST_PORT=6002  CODE_KEEPER_HOST  CODE_KEEPER_TOKEN  SESSION_HOST_HOST  SESSION_HOST_TOKEN  FARM_DATA_DIR  CODE_KEEPER_DATA_DIR  FARM_CODE_KEEPER_URL  FARM_SESSION_HOST_URL  WATCH_INTERVAL_SEC  NAPCAT_BASE_IMAGE
 
 说明：
-  - 面板入口统一 http://127.0.0.1:6000；6001/6002 仅本机；NapCat WebUI 端口见 napcat-accounts.json（默认 6101 起）。
+  - 面板入口统一 http://127.0.0.1:6060；6001/6002 仅本机；NapCat WebUI 端口见 napcat-accounts.json（默认 6101 起）。
   - NapCat 容器随 start all / stop all 一键启停；单独重启某个服务不影响 NapCat 容器。
   - 完整登录/更新/排障手册见 docs/login-runbook.md。
 '@
@@ -540,7 +540,7 @@ function Show-Menu {
     while ($true) {
         Write-Host ''
         Write-Host '=================================================='
-        Write-Host '   QQ Farm 服务管理（面板 http://127.0.0.1:6000）'
+        Write-Host '   QQ Farm 服务管理（面板 http://127.0.0.1:6060）'
         Write-Host '   首次挂 QQ：先选 20 生成账号清单并填 QQ 号，再选 13'
         Write-Host '=================================================='
         Write-Host '【服务 · 一键启停】'
@@ -861,7 +861,7 @@ function Invoke-NapCatAction([string]$SubAction) {
                 $ready = Wait-NapCatReady $account $waitSec
                 Invoke-NapCatBind $account $ready.token
             }
-            Write-Ok '一键完成：容器启动 + 扫码绑定；面板 http://127.0.0.1:6000 添加对应 QQ 账号即可'
+            Write-Ok '一键完成：容器启动 + 扫码绑定；面板 http://127.0.0.1:6060 添加对应 QQ 账号即可'
         }
         'status' {
             foreach ($account in $config.accounts) {

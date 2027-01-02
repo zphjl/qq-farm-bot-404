@@ -112,7 +112,7 @@ function startAdminServer(dataProvider: any): void {
         }
     });
 
-    const port: number = CONFIG.adminPort || 6000;
+    const port: number = CONFIG.adminPort || 6060;
     ctx.server = app.listen(port, '0.0.0.0', () => {
         adminLogger.info('admin panel started', { url: `http://localhost:${port}`, port });
     });

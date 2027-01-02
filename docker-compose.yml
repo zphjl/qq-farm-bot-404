@@ -11,16 +11,16 @@ services:
     container_name: qq-farm-bot
     restart: unless-stopped
     ports:
-      - "${PORT:-6000}:6000"
+      - "${PORT:-6060}:6060"
     volumes:
       - qq-farm-data:/app/core/data
       - qq-farm-logs:/app/core/data/logs
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - NODE_ENV=production
-      - ADMIN_PORT=6000
+      - ADMIN_PORT=6060
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:6000/api/game-version"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:6060/api/game-version"]
       interval: 30s
       timeout: 10s
       retries: 3

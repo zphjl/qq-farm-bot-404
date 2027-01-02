@@ -69,16 +69,16 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         '/socket.io': {
-          target: 'http://localhost:6000',
+          target: 'http://localhost:6060',
           changeOrigin: true,
           ws: true,
         },
         '/api': {
-          target: 'http://localhost:6000',
+          target: 'http://localhost:6060',
           changeOrigin: true,
         },
         '/game-config': {
-          target: 'http://localhost:6000',
+          target: 'http://localhost:6060',
           changeOrigin: true,
         },
       },
