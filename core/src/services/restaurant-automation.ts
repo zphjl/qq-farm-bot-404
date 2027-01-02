@@ -23,6 +23,16 @@ let wake: () => void = () => {};
 let ready: () => boolean = () => true;
 let checkPriority: () => boolean = () => true;
 let scheduledIntervalMs = 0;
+let pushNotifier: ((candidates: any[]) => void) | null = null;
+
+function setRestaurantPushNotifier(fn: ((candidates: any[]) => void) | null): void {
+    pushNotifier = typeof fn === 'function' ? fn : null;
+}
+
+function emitRestaurantNotifications(candidates: any[]): void {
+    if (!pushNotifier || !Array.isArray(candidates) || !candidates.length) return;
+    try { pushNotifier(candidates); } catch { /* 推送通知失败不影响自动化 */ }
+}
 
 function resetSchedule() {
     revision++;
@@ -31,8 +41,11 @@ function resetSchedule() {
     lastClaimPassAt = null;
     lastRecallBlockMsg = '';
     lastHireSkipMsg = '';
+    lastUpgradeSkipMsg = '';
     try { require('./restaurant/auto-social').clearStudyTuitionBlock?.(); } catch { /* ignore */ }
     try { require('./restaurant/auto-staff').clearStaffCountdownWatches?.(); } catch { /* ignore */ }
+    try { require('./restaurant/auto-staff').clearStaffAutoStatus?.(); } catch { /* ignore */ }
+    try { require('./restaurant/auto-upgrade').resetUpgradeGate?.(); } catch { /* ignore */ }
 }
 function nextRunAt() {
     return queued ? Infinity : Math.max(retryAt, Math.min(nextClaim, nextFull, nextStudyWake, nextStaffWake));
@@ -47,12 +60,13 @@ let lastSkipDay = '';
 let lastSkipReason = '';
 let lastStudySkipMsg = '';
 let lastHireSkipMsg = '';
+let lastUpgradeSkipMsg = '';
 let lastRecallBlockMsg = '';
 let notifyHooksInstalled = false;
 let lastClaimPassAt: number | null = null;
 const errorLogDays = new Map<string, string>();
 
-interface StepOutcome { detail: string, changed: boolean, studyEndAtMs?: number, retryAfterMs?: number, nextStaffWakeAtMs?: number, incomplete?: boolean, blocked?: boolean }
+interface StepOutcome { detail: string, changed: boolean, notify?: boolean, studyEndAtMs?: number, retryAfterMs?: number, nextStaffWakeAtMs?: number, incomplete?: boolean, blocked?: boolean, consumedByItemId?: Record<number, number> }
 const keep = (detail: string): StepOutcome => ({ detail, changed: true });
 const quiet = (detail: string): StepOutcome => ({ detail, changed: false });
 
@@ -67,7 +81,10 @@ function scheduleStudyWake(endAtMs: number): void {
 
 function scheduleStaffWake(endAtMs: number): void {
     if (!Number.isFinite(endAtMs) || endAtMs <= 0 || !Number.isFinite(nextFull)) return;
-    const target = Math.max(Date.now() + 2_000, endAtMs + STAFF_WAKE_BUFFER_MS);
+    const srvSec = Number(require('../utils/utils').getServerTimeSec());
+    const serverNowMs = Number.isFinite(srvSec) && srvSec > 0 ? srvSec * 1000 : Date.now();
+    const delayMs = Math.max(2_000, (endAtMs + STAFF_WAKE_BUFFER_MS) - serverNowMs);
+    const target = Date.now() + delayMs;
     if (target < nextStaffWake) {
         nextStaffWake = target;
         wake();
@@ -510,29 +527,61 @@ async function autoUseTakeoutItems(snapshot: any): Promise<StepOutcome> {
     return used.length ? keep(`自动使用外卖道具：${used.join('、')}`) : quiet('外卖道具暂未使用成功');
 }
 
+function collectRemainingDecorStacks(
+    snapshot: any,
+    consumedByItemId: Record<number, number> = {},
+): Array<{ itemId: number; name: string; uid: any; left: number }> {
+    const remainingDeduction = new Map<number, number>();
+    for (const [key, value] of Object.entries(consumedByItemId || {})) {
+        const id = Number(key);
+        const count = Math.floor(Number(value));
+        if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0) {
+            remainingDeduction.set(id, count);
+        }
+    }
+    const rawItems = (snapshot?.bag?.allItems || [])
+        .filter((it: any) => RESTAURANT_DECOR_ITEM_IDS.includes(it.itemId) && it.canUse && !it.locked && Number(it.realCount ?? it.count) > 0);
+    const stacks: Array<{ itemId: number; name: string; uid: any; left: number }> = [];
+    for (const it of rawItems) {
+        const rawCount = Number(it.realCount ?? it.count);
+        const toDeduct = remainingDeduction.get(it.itemId) || 0;
+        const deducted = Math.min(rawCount, toDeduct);
+        if (deducted > 0) remainingDeduction.set(it.itemId, toDeduct - deducted);
+        const left = rawCount - deducted;
+        if (left > 0) {
+            stacks.push({ itemId: it.itemId, name: it.name, uid: it.uid, left });
+        }
+    }
+    return stacks;
+}
+
 /**
  * 仓库有餐厅摆花类装饰道具时自动使用（默认关闭）。
  * 大麦 6021 / 满堂红 6022 / 彩蝶迎宾 6023：摆在自己或好友餐厅可提升亲密度。
  * 与外卖道具分开控制，避免误用充值类道具。
  */
-async function autoUseDecorItems(snapshot: any): Promise<StepOutcome> {
+async function autoUseDecorItems(snapshot: any, consumedByItemId: Record<number, number> = {}): Promise<StepOutcome> {
     const { operateRestaurant } = require('./restaurant');
-    const items = (snapshot.bag?.allItems || [])
-        .filter((it: any) => RESTAURANT_DECOR_ITEM_IDS.includes(it.itemId) && it.canUse && !it.locked && Number(it.realCount ?? it.count) > 0);
-    if (!items.length) return quiet('仓库没有可使用的餐厅装饰道具');
+    const items = collectRemainingDecorStacks(snapshot, consumedByItemId);
+    if (!items.length) return { ...quiet('仓库没有可使用的餐厅装饰道具'), consumedByItemId: {} };
     const used: string[] = [];
+    const usedByItemId: Record<number, number> = {};
     for (const item of items.slice(0, 3)) {
         try {
             const r = await operateRestaurant('useItem', { itemId: item.itemId, count: 1, uid: item.uid });
-            if (Number(r?.completed || 0) > 0) used.push(item.name);
+            if (Number(r?.completed || 0) > 0) {
+                used.push(item.name);
+                usedByItemId[item.itemId] = (usedByItemId[item.itemId] || 0) + 1;
+            }
         } catch (cause: any) {
             if (stopOnGatewayYield(cause)) throw cause;
-            // 摆放次数用尽 / 位置已满 / 参数组合不匹配属于预期状态，不刷错误日志。
+            // 道具不足 / 摆放次数用尽 / 位置已满 / 参数组合不匹配属于预期状态，不刷错误日志。
             const code = String(cause?.code || '');
             const msg = String(cause?.message || cause || '');
             const expected = code === 'RESTAURANT_ITEM_USE_UNCONFIRMED'
-                || /1000020|1020001/.test(msg)
-                || /摆放|次数|位置|已满/.test(msg);
+                || code === '1000019'
+                || /1000019|1000020|1020001/.test(msg)
+                || /不足|摆放|次数|位置|已满/.test(msg);
             if (expected) {
                 logEvent('restaurant_auto_use_decor', `自动摆放「${item.name}」未成功：${msg}`, 'skipped');
                 break;
@@ -542,7 +591,9 @@ async function autoUseDecorItems(snapshot: any): Promise<StepOutcome> {
             break;
         }
     }
-    return used.length ? keep(`自动摆放餐厅装饰：${used.join('、')}`) : quiet('餐厅装饰暂未摆放成功');
+    return used.length
+        ? { ...keep(`自动摆放餐厅装饰：${used.join('、')}`), consumedByItemId: usedByItemId }
+        : { ...quiet('餐厅装饰暂未摆放成功'), consumedByItemId: usedByItemId };
 }
 
 /**
@@ -553,7 +604,8 @@ async function autoUseDecorItems(snapshot: any): Promise<StepOutcome> {
 async function autoGiftDecorToFriends(
     snapshot: any,
     auto: any,
-    deps: { fetchWeeklyIntimacy?: (gid: string, itemId: number) => Promise<any> } = {},
+    deps: { fetchWeeklyIntimacy?: (gid: string, itemId: number) => Promise<any>; consumedByItemId?: Record<number, number> } = {},
+    consumedByItemId: Record<number, number> = {},
 ): Promise<StepOutcome> {
     const { operateRestaurant } = require('./restaurant');
     const { getUserState } = require('../utils/network');
@@ -567,14 +619,16 @@ async function autoGiftDecorToFriends(
             .map((id: any) => String(id ?? '').trim())
             .filter((id: string) => /^[1-9]\d{0,18}$/.test(id) && !blocked.has(id)),
     )];
-    if (!targets.length) return quiet('未配置餐厅送花目标好友');
+    if (!targets.length) return { ...quiet('未配置餐厅送花目标好友'), consumedByItemId: {} };
 
-    const stacks = (snapshot.bag?.allItems || [])
-        .filter((it: any) => RESTAURANT_DECOR_ITEM_IDS.includes(it.itemId) && it.canUse && !it.locked && Number(it.realCount ?? it.count) > 0)
-        .map((it: any) => ({ itemId: it.itemId, name: it.name, uid: it.uid, left: Number(it.realCount ?? it.count) }));
-    if (!stacks.length) return quiet('仓库没有可送给好友的餐厅鲜花');
+    const priorConsumed = Object.keys(consumedByItemId || {}).length
+        ? consumedByItemId
+        : (deps?.consumedByItemId || {});
+    const stacks = collectRemainingDecorStacks(snapshot, priorConsumed);
+    if (!stacks.length) return { ...quiet('仓库没有可送给好友的餐厅鲜花'), consumedByItemId: {} };
 
     const sent: string[] = [];
+    const giftedByItemId: Record<number, number> = {};
     let skippedIntimacyFull = 0;
     const maxGiftsPerRound = 3;
     for (const hostGid of targets) {
@@ -608,6 +662,7 @@ async function autoGiftDecorToFriends(
                     });
                     if (Number(r?.completed || 0) > 0) {
                         stack.left -= 1;
+                        giftedByItemId[stack.itemId] = (giftedByItemId[stack.itemId] || 0) + 1;
                         sent.push(`${stack.name}→好友 ${hostGid}`);
                     } else {
                         break;
@@ -632,9 +687,9 @@ async function autoGiftDecorToFriends(
             }
         }
     }
-    if (sent.length) return keep(`自动给好友送花：${sent.join('、')}`);
-    if (skippedIntimacyFull > 0) return quiet('目标好友亲密度已满或无法确认可加亲密，跳过送花');
-    return quiet('本轮暂未向好友送出餐厅鲜花');
+    if (sent.length) return { ...keep(`自动给好友送花：${sent.join('、')}`), consumedByItemId: giftedByItemId };
+    if (skippedIntimacyFull > 0) return { ...quiet('目标好友亲密度已满或无法确认可加亲密，跳过送花'), consumedByItemId: giftedByItemId };
+    return { ...quiet('本轮暂未向好友送出餐厅鲜花'), consumedByItemId: giftedByItemId };
 }
 
 /** 通知只触发免费领取，与完整巡查共享账号锁、场景、动作上限和发送前校验。 */
@@ -752,6 +807,7 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                     changedSteps += 1;
                     if (event === 'restaurant_auto_study') lastStudySkipMsg = '';
                     if (event === 'restaurant_auto_hire') lastHireSkipMsg = '';
+                    if (event === 'restaurant_auto_upgrade_facilities') lastUpgradeSkipMsg = '';
                     if (event === 'restaurant_auto_recall_study' && !outcome.blocked) lastRecallBlockMsg = '';
                     logEvent(event, `餐厅自动化「${label}」完成：${outcome.detail}`, 'ok');
                 } else {
@@ -775,8 +831,17 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                         lastHireSkipMsg = outcome.detail;
                         logEvent(event, `餐厅自动化「${label}」暂未雇佣：${outcome.detail}`, 'skipped');
                     }
+                    if (event === 'restaurant_auto_upgrade_facilities'
+                        && outcome.notify === true
+                        && outcome.detail !== lastUpgradeSkipMsg) {
+                        lastUpgradeSkipMsg = outcome.detail;
+                        logEvent(event, `餐厅自动化「${label}」：${outcome.detail}`, 'skipped');
+                    }
                 }
             } catch (cause: any) {
+                if (Array.isArray(cause?.staffNotifications) && cause.staffNotifications.length) {
+                    emitRestaurantNotifications(cause.staffNotifications);
+                }
                 if (cause?.outcomeUnknown || cause?.code === 'RESTAURANT_FRIEND_LEAVE_UNCONFIRMED') halted = true;
                 if (stopOnGatewayYield(cause)) return;
                 failedSteps += 1;
@@ -863,22 +928,32 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
             await runStep('仓库有外卖道具时自动使用', 'restaurant_auto_use_items', auto.restaurant_auto_use_items === true,
                 () => autoUseTakeoutItems(snapshot));
 
-            await runStep('仓库有餐厅装饰道具时自动送给指定好友', 'restaurant_auto_gift_decor', auto.restaurant_auto_gift_decor === true,
-                () => autoGiftDecorToFriends(snapshot, auto));
-
+            let usedDecorConsumed: Record<number, number> = {};
             await runStep('仓库有餐厅装饰道具时自动摆放', 'restaurant_auto_use_decor', auto.restaurant_auto_use_decor === true,
-                () => autoUseDecorItems(snapshot));
+                async () => {
+                    const res = await autoUseDecorItems(snapshot);
+                    if (res?.consumedByItemId) usedDecorConsumed = res.consumedByItemId;
+                    return res;
+                });
+
+            await runStep('仓库有餐厅装饰道具时自动送给指定好友', 'restaurant_auto_gift_decor', auto.restaurant_auto_gift_decor === true,
+                () => autoGiftDecorToFriends(snapshot, auto, {}, usedDecorConsumed));
 
             await runStep('菜谱试配和研发', 'restaurant_auto_research', auto.restaurant_auto_research_recipe === true,
                 () => require('./restaurant/auto-recipes').autoResearchRecipes(snapshot, auto, guard, operateRestaurant));
             await runStep('领取兼职工资', 'restaurant_auto_claim_reward', auto.restaurant_auto_claim_reward === true,
                 () => autoClaimWage(guard));
+            await runStep('自动升级餐厅设施', 'restaurant_auto_upgrade_facilities', auto.restaurant_auto_upgrade_facilities === true,
+                () => require('./restaurant/auto-upgrade').autoUpgradeFacilities(snapshot, auto, guard));
         }
         if (!studyHandoffOnly) {
             await runStep('按空岗雇佣员工', 'restaurant_auto_hire', auto.restaurant_auto_hire === true,
                 async () => {
                     const res = await autoHire(auto, guard);
                     if (res?.nextStaffWakeAtMs) nextStaffWakeAtMs = res.nextStaffWakeAtMs;
+                    if (Array.isArray(res?.notifications) && res.notifications.length) {
+                        emitRestaurantNotifications(res.notifications);
+                    }
                     return res;
                 });
         }
@@ -929,13 +1004,16 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                 }
             }
         }
-        // 人才市场存在高阶倒计时候选人时，按最早可用时间安排准点唤醒；关闭自动雇佣时清理残留唤醒。
+        // 人才市场存在高阶倒计时候选人或在岗员工即将到期时，按最早可用时间安排准点唤醒；关闭时清理残留唤醒。
         if (!options.manual && !studyHandoffOnly) {
-            if (auto.restaurant_auto_hire === true && nextStaffWakeAtMs > 0) {
+            if (auto.restaurant_auto_hire === true && auto.restaurant_staff_wake_enabled !== false && nextStaffWakeAtMs > 0) {
                 scheduleStaffWake(nextStaffWakeAtMs);
-            } else if (auto.restaurant_auto_hire !== true) {
+            } else if (auto.restaurant_auto_hire !== true || auto.restaurant_staff_wake_enabled === false) {
                 nextStaffWake = Infinity;
-                try { require('./restaurant/auto-staff').clearStaffCountdownWatches?.(); } catch { /* ignore */ }
+                if (auto.restaurant_auto_hire !== true) {
+                    try { require('./restaurant/auto-staff').clearStaffCountdownWatches?.(); } catch { /* ignore */ }
+                    try { require('./restaurant/auto-staff').clearStaffAutoStatus?.(); } catch { /* ignore */ }
+                }
             }
         }
 
@@ -1052,6 +1130,7 @@ module.exports = {
     runRestaurantClaimPass,
     scheduleRestaurantClaimPass,
     scheduleStaffWake,
+    setRestaurantPushNotifier,
     notifyStudyDispatched,
     notifyStudyRecalled,
     runRestaurantTick,

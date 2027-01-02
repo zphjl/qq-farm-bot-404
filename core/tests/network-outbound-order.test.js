@@ -42,7 +42,7 @@ function harness() {
                 return Buffer.from(buf);
             },
         },
-        './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {},
+        './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {}, sleep: async () => {},
             getServerTimeSec: () => Math.floor(wall / 1000), formatDateKeyInTimeZone: realRequire('./utils').formatDateKeyInTimeZone },
     };
     const sandbox = {

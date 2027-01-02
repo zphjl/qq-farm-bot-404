@@ -25,7 +25,7 @@ const { checkDailyShareStatus, getShareDailyState } = require('../services/share
 const { refreshActivityWindows } = require('../services/activity-windows');
 const { normalizeNotificationTypes, normalizeNotificationSettings, DEFAULT_NOTIFICATION_TYPES, DEFAULT_NOTIFICATION_SETTINGS, withNotificationAutomation } = require('../config/notification-types');
 const { buildDailyReportCandidate, buildActivityReminderCandidate, collectAdaptedFarmActivities, collectSolarTermActivities, collectRestaurantActivities } = require('../services/routine-notices');
-const { startTravelTimer } = require('../services/travel-auto');
+const { startTravelTimer, hydrateTravelFeatureLockState } = require('../services/travel-auto');
 const { fertilizerBuyTimerConfigChanged, isFertilizerBuyTimerEnabled } = require('../config/farm-fertilizer-buy-policy');
 const { startPetCareTimer } = require('../services/pet-care-auto');
 const { createQingMeiAutomation, isQingMeiAutomationEnabled, QINGMEI_CHECK_INTERVAL_MS } = require('../services/qingmei-auto');
@@ -419,6 +419,7 @@ function describeGatewayStall(load: any): string {
     const parts: string[] = [];
     const misses = Number(load && load.heartbeatMisses) || 0;
     const oldest = Number(load && load.oldestPendingAgeMs) || 0;
+    if (load?.awaitingGatewayReply) parts.push('请求超时后尚无回包');
     if (misses > 0) parts.push(`心跳漏 ${misses} 次`);
     if (oldest > 0) parts.push(`最老在途 ${(oldest / 1000).toFixed(1)}s`);
     // 与 network 层日志同一套措辞：「在途 / 排队」两个词不要在同一个面板里换三种写法。
@@ -968,7 +969,13 @@ function startQingMeiTimer(): void {
 
 function startRestaurantTimer(changed = false): void {
     const generation = session.runtimeGeneration;
-    require('../services/restaurant-automation').startRestaurantTimer(workerScheduler,
+    const ra = require('../services/restaurant-automation');
+    ra.setRestaurantPushNotifier?.((candidates: any[]) => {
+        if (Array.isArray(candidates) && candidates.length) {
+            sendToMaster({ type: 'push_notify', candidates });
+        }
+    });
+    ra.startRestaurantTimer(workerScheduler,
         () => session.loginReady && generation === session.runtimeGeneration, scheduleUnifiedNextTick, restaurantHasTime, changed);
 }
 
@@ -1343,6 +1350,7 @@ async function startBot(config: any): Promise<void> {
         const latest = getUserState();
         const accountId = process.env.FARM_ACCOUNT_ID || '';
         initStatsWithPersistence(accountId, Number(latest.gold || 0), Number(latest.exp || 0), Number(latest.coupon || 0));
+        hydrateTravelFeatureLockState({ accountId, gid: latest.gid });
         resetSessionGains();
         // 货币流水：用登录时的权威余额校准。与上次运行保存的余额不同的部分记为「登录校准」，
         // 即离线期间（例如手机上操作）的变化；背包拉取失败时点券/金豆不可信，留给后续推送校准。
@@ -1462,6 +1470,7 @@ function onKickout(payload: any): void {
 // 处理来自 Admin 面板的直接调用请求，具体路由由 WorkerApiDispatcher 管理。
 const workerApiDispatcher = new (require('./worker-api').WorkerApiDispatcher)({
     isReady: () => session.isApiReady(),
+    isGatewayHealthy: () => isGatewayHealthyForBusiness(getGatewayLoad()),
     applyRuntimeConfig,
     getAutomation,
     runExclusiveAutomationTask,
@@ -1588,6 +1597,7 @@ function syncStatus(force: boolean = false): void {
 
     const limits = require('../services/friend').getOperationLimits();
     const fullStats = require('../services/stats').getStats(statusData, userState, connected, limits);
+    fullStats.connection.gatewayBackoff = connected && !isGatewayHealthyForBusiness(getGatewayLoad());
     const nowMs = Date.now();
     const farmRemainMs = farmTaskRunning ? 0 : Math.max(0, Number(nextFarmRunAt || 0) - nowMs);
     const friendRemainMs = friendTaskRunning ? 0 : Math.max(0, Number(nextFriendRunAt || 0) - nowMs);
